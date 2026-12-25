@@ -1,12 +1,8 @@
-//! Decodes ArduPilot's dataflash binary log format — the same `.bin` file
-//! `download_log` (see `logs/mod.rs`) saves to disk. It's self-describing:
-//! every record is `0xA3 0x95 <type>` followed by a payload whose layout is
-//! declared earlier in the same file by a `FMT` record for that type (name,
-//! total record length, and a format-code string with one letter per
-//! field). `FMT`'s own layout is the one exception — it has to be known in
-//! advance to bootstrap parsing at all, so it's hardcoded here exactly as
-//! ArduPilot declares it (verified against a real downloaded log, not
-//! guessed from the spec).
+//! Decodes ArduPilot's dataflash log format.
+//!
+//! Every record is `0xA3 0x95 <type>` plus a payload whose layout is declared by an earlier
+//! `FMT` record. `FMT`'s own layout is hardcoded to bootstrap parsing, verified against a real
+//! log.
 
 use std::{collections::HashMap, fs, path::Path};
 
@@ -14,19 +10,14 @@ const SYNC1: u8 = 0xA3;
 const SYNC2: u8 = 0x95;
 const FMT_MSG_ID: u8 = 0x80;
 
-/// One field within a message format, as declared by that message's `FMT`
-/// record — a name (from the `Columns` list) paired with a single-letter
-/// type code (from the `Format` string) at the matching position.
+/// A name from `Columns` and its type code from `Format`.
 #[derive(Clone)]
 pub struct FieldDef {
     pub name: String,
     pub code: char,
 }
 
-/// One message type's layout. `id` is the byte tagging every record of
-/// this type in the stream; `length` is the *total* record length
-/// including the 3-byte header, exactly as `FMT` itself reports it — used
-/// directly to jump from one record to the next during parsing.
+/// `length` is the total record length, including the 3-byte header.
 #[derive(Clone)]
 pub struct MessageFormat {
     pub id: u8,
@@ -35,12 +26,7 @@ pub struct MessageFormat {
     pub fields: Vec<FieldDef>,
 }
 
-/// One decoded field value. Numeric fields — including the centi-scaled
-/// (`c`/`C`/`e`/`E`) and 64-byte-array (`a`) codes — are normalized to
-/// `f64`; character fields stay text. `L` (ArduPilot's lat/lon degE7 code)
-/// is left as a raw `i32` rather than scaled to degrees here — nothing
-/// using it yet, and scaling belongs next to whatever first needs degrees
-/// rather than being guessed at in the generic decoder.
+/// Numbers are normalized to `f64`. `L` (lat/lon degE7) stays unscaled.
 #[derive(Clone, Debug)]
 pub enum FieldValue {
     Number(f64),
@@ -56,12 +42,7 @@ impl FieldValue {
     }
 }
 
-/// The result of one full pass over a log file: every message format it
-/// declared (keyed by name, since that's how callers ask for a message
-/// type) and a byte-offset index — one entry per record, pointing at that
-/// record's payload just past its 3-byte header — keyed the same way. Built
-/// once by `parse_index` and cached by path in `AnalysisState`; later field
-/// queries seek straight to these offsets instead of re-walking the file.
+/// Formats and payload offsets (just past each 3-byte header), keyed by message name.
 pub struct ParsedLog {
     pub formats: HashMap<String, MessageFormat>,
     pub offsets: HashMap<String, Vec<u64>>,
@@ -69,9 +50,7 @@ pub struct ParsedLog {
     pub end_us: u64,
 }
 
-/// `FMT`'s own layout — `BBnNZ`: `Type,Length,Name,Format,Columns`. Fixed
-/// and never itself declared by an earlier `FMT` record, so parsing has to
-/// start knowing it.
+/// `FMT` isn't declared by an earlier record, so its layout has to be known.
 fn fmt_message_format() -> MessageFormat {
     MessageFormat {
         id: FMT_MSG_ID,
@@ -87,9 +66,7 @@ fn fmt_message_format() -> MessageFormat {
     }
 }
 
-/// Byte width of one format code. `0` means "not recognized" — callers
-/// treat that as a reason to stop decoding the current record rather than
-/// guess a width and misalign everything after it.
+/// `0` means unrecognized: stop decoding rather than misalign everything after it.
 fn field_width(code: char) -> usize {
     match code {
         'b' | 'B' | 'M' => 1,
@@ -102,9 +79,7 @@ fn field_width(code: char) -> usize {
     }
 }
 
-/// Trims at the first NUL (or the whole slice, if there isn't one) and
-/// decodes the rest as UTF-8, lossily — dataflash text fields are
-/// fixed-width and NUL-padded, not length-prefixed.
+/// Text fields are fixed-width and NUL-padded.
 fn cstr(raw: &[u8]) -> String {
     let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
     String::from_utf8_lossy(&raw[..end]).into_owned()
@@ -127,19 +102,13 @@ fn decode_field(code: char, raw: &[u8]) -> FieldValue {
         'q' => FieldValue::Number(i64::from_le_bytes(raw[0..8].try_into().unwrap()) as f64),
         'Q' => FieldValue::Number(u64::from_le_bytes(raw[0..8].try_into().unwrap()) as f64),
         'n' | 'N' | 'Z' => FieldValue::Text(cstr(raw)),
-        // int16_t[32] — not a chartable scalar and nothing needs it decoded
-        // yet; kept as an opaque placeholder rather than the width-0 "give
-        // up on this record" path, since it still needs to advance past.
+        // int16_t[32]: not chartable, but still has to be advanced past.
         'a' => FieldValue::Text(format!("[{} values]", raw.len() / 2)),
         _ => FieldValue::Text(format!("0x{}", raw.iter().map(|b| format!("{b:02x}")).collect::<String>())),
     }
 }
 
-/// Decodes one record's payload (everything after its 3-byte header) into
-/// named field values per `fmt`. Stops early — returning whatever fields
-/// decoded so far — on an unrecognized type code or a payload shorter than
-/// `fmt` declares, rather than panicking on a malformed or truncated
-/// record.
+/// Returns the fields decoded so far on an unknown type code or short payload.
 pub fn decode_record(payload: &[u8], fmt: &MessageFormat) -> HashMap<String, FieldValue> {
     let mut out = HashMap::with_capacity(fmt.fields.len());
     let mut pos = 0usize;
@@ -154,9 +123,7 @@ pub fn decode_record(payload: &[u8], fmt: &MessageFormat) -> HashMap<String, Fie
     out
 }
 
-/// Decodes a `FMT` record's payload into the `MessageFormat` it declares.
-/// `None` if the payload is shorter than `FMT`'s own fixed 86 bytes — a
-/// truncated final record, most likely.
+/// `None` if truncated.
 fn decode_fmt_declaration(payload: &[u8]) -> Option<MessageFormat> {
     if payload.len() < 86 {
         return None;
@@ -175,14 +142,8 @@ fn decode_fmt_declaration(payload: &[u8]) -> Option<MessageFormat> {
     Some(MessageFormat { id, name, length, fields })
 }
 
-/// Walks the whole file once, registering every `FMT`-declared message
-/// format as it's seen and indexing every other record's payload offset by
-/// message name. Jumps record-to-record using each format's own declared
-/// `length` (the format itself isn't escaped/byte-stuffed, so this is
-/// exact) rather than re-scanning for sync bytes — except when a header
-/// doesn't match what's expected, where it falls back to hunting
-/// byte-by-byte for the next `0xA3 0x95` pair to resync past corruption or
-/// a type with no `FMT` seen yet.
+/// Jumps by each format's declared `length`, hunting for the next `0xA3 0x95` only to resync
+/// past corruption or an undeclared type.
 pub fn parse_index(path: &Path) -> Result<ParsedLog, String> {
     let data = fs::read(path).map_err(|e| e.to_string())?;
 

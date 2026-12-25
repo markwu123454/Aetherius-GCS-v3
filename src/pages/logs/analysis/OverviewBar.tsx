@@ -10,10 +10,7 @@ function formatUs(us: number): string {
     return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-/** Same `m:ss` shape as `formatUs`, plus milliseconds — the playhead is a
- * single instant someone is actively scrubbing to, not a coarse range
- * endpoint, so it's worth the extra precision the start/end labels don't
- * need. */
+/** `m:ss` plus milliseconds, since the playhead is a precise instant. */
 function formatPlayheadUs(us: number): string {
     const totalMs = Math.max(0, Math.round(us / 1000));
     const ms = totalMs % 1000;
@@ -29,27 +26,13 @@ interface OverviewBarProps {
     visibleStartUs: number;
     visibleEndUs: number;
     playheadUs: number;
-    /** Fired on click, and continuously while dragging — the parent both
-     * seeks the playhead there and recenters the visible window on it, so
-     * this stays a single "go here" gesture rather than two separate
-     * controls. */
+    /** On click and while dragging. The parent seeks there and recenters the window. */
     onNavigate: (timeUs: number) => void;
 }
 
 /**
- * The whole-flight minimap at the bottom of the page — "the timeline for
- * choosing scales." Shows the visible row-stack window as a highlighted
- * region against the full log duration, plus the playhead. Click or drag
- * anywhere on the bar to jump/scrub there; the row stack's own
- * scroll-to-zoom/drag-to-pan (see `LogAnalysisPage`) is the faster path
- * for fine adjustment, this is for "I know roughly where in the flight I
- * want to be."
- *
- * The bar column is inset by `ROW_LABEL_WIDTH_PX`/`ROW_BUTTON_COL_WIDTH_PX`
- * on either side — the same margins `TimelineRow`/`ConsoleRow` reserve for
- * their label/button columns — so its horizontal extent lines up exactly
- * with every row's canvas above it, rather than spanning the full page
- * width while the rows it's supposed to control start further right.
+ * Whole-flight minimap for jumping around. Inset by the rows' label and button widths so it
+ * lines up with their canvases.
  */
 export default function OverviewBar({fullStartUs, fullEndUs, visibleStartUs, visibleEndUs, playheadUs, onNavigate}: OverviewBarProps) {
     const barRef = useRef<HTMLDivElement>(null);
@@ -83,9 +66,7 @@ export default function OverviewBar({fullStartUs, fullEndUs, visibleStartUs, vis
             <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-2">
                 <div className="flex items-center justify-between text-micro text-text-helper">
                     <span>{formatUs(fullStartUs)}</span>
-                    {/* Colored to match the playhead line drawn below it —
-                        the one readout tied to "right now," between the two
-                        fixed range endpoints either side of it. */}
+                    {/* Matches the playhead line's color. */}
                     <span className="font-mono text-label text-state-info">{formatPlayheadUs(playheadUs)}</span>
                     <span>{formatUs(fullEndUs)}</span>
                 </div>

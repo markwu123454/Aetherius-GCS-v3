@@ -2,24 +2,10 @@ import {useCallback} from "react";
 import {useVehicle} from "@/lib/vehicle/useVehicle.ts";
 import {useGyroCalibration} from "@/lib/calibration/useGyroCalibration.ts";
 
-/** Peak rotation rate, in deg/s across all three axes, below which the
- * vehicle counts as "still enough to calibrate" — comfortably above normal
- * sensor noise sitting on a desk, comfortably below anything being handled. */
+/** Peak deg/s on any axis: above sensor noise on a desk, below any handling. */
 const STILL_THRESHOLD_DPS = 2;
 
-/**
- * Gyroscope calibration — ArduPilot's entire flow is one command
- * (`MAV_CMD_PREFLIGHT_CALIBRATION` param1=1) that holds the link for a few
- * seconds while it samples bias at rest; see `useGyroCalibration`.
- *
- * QGroundControl gates this behind a confirm dialog ("place the vehicle on a
- * surface and leave it still, click OK") with no feedback about whether that
- * condition is actually met — a vehicle quietly vibrating, or nudged
- * mid-sample, produces a bad bias with no visible warning either way. This
- * panel instead reads the live gyro rates off ATTITUDE and gates the button
- * on them directly, so the operator sees "Still"/"Moving" before and during
- * the hold instead of just trusting their own eyes.
- */
+/** Gated on live gyro rates, since movement while sampling gives a bad bias with no warning. */
 export default function GyroCalibrationPanel() {
     const vehicle = useVehicle();
     const calibration = useGyroCalibration();

@@ -1,5 +1,3 @@
-//! `logs ls / pull / local` and the analysis commands.
-
 use std::{
     path::PathBuf,
     sync::Mutex,
@@ -11,8 +9,7 @@ use serde_json::{json, Value};
 use super::{analysis as a, expr, plain};
 use crate::cli::ctx::{vehicle_error, CliError, CliResult, Ctx};
 
-/// The FAT filesystem's default timestamp plus a day: anything earlier means
-/// the board never had a real clock when it wrote the log.
+/// FAT's default timestamp plus a day: anything earlier means the board had no real clock.
 const FAT_EPOCH_GRACE: u32 = 315_532_800 + 86_400;
 
 fn mb(bytes: u64) -> String {
@@ -114,9 +111,7 @@ pub async fn local(ctx: &Ctx) -> CliResult {
     Ok(json!({"logs": rows.into_iter().map(|(_, v)| v).collect::<Vec<_>>()}))
 }
 
-/// Finds the file a `LOG` argument means: a log number (the downloaded
-/// copy matching what the vehicle has under it), `latest`, a file name in
-/// the vehicle's log folder, or a path.
+/// `raw` is a log number, `latest`, a file name in the vehicle's log folder, or a path.
 async fn resolve(ctx: &Ctx, raw: &str) -> CliResult<PathBuf> {
     let dir = crate::logs::logs_dir(&ctx.app).ok();
     let downloaded = crate::logs::list_downloaded_logs(ctx.app.clone()).unwrap_or_default();
@@ -185,8 +180,7 @@ fn round(v: f64, places: i32) -> Value {
     json!((v * k).round() / k)
 }
 
-/// The fields' samples in range, lined up on the first field's timestamps
-/// (or a fixed grid with `--rate`).
+/// Lined up on the first field's timestamps, or a fixed grid with `--rate`.
 fn table(log: &a::Log, specs: &[a::FieldSpec], range: &a::Range, rate: Option<f64>) -> CliResult<(Vec<f64>, Vec<Vec<f64>>, usize)> {
     let all: Vec<a::Series> = specs.iter().map(|s| a::series(log, s).map_err(usage)).collect::<Result<_, _>>()?;
     let first = a::clip(&all[0], range);
@@ -207,7 +201,6 @@ fn table(log: &a::Log, specs: &[a::FieldSpec], range: &a::Range, rate: Option<f6
     Ok((t, columns, samples))
 }
 
-/// One field's samples for `logs export`: numbers or text.
 enum Samples {
     Numbers(a::Series),
     Text(a::Series<String>),
@@ -236,7 +229,6 @@ impl Samples {
         }
     }
 
-    /// The samples' own values.
     fn cells(self) -> Vec<Value> {
         match self {
             Samples::Numbers(s) => s.v.into_iter().map(number_cell).collect(),
@@ -244,8 +236,7 @@ impl Samples {
         }
     }
 
-    /// Values at the times in `at`: numbers interpolated, text held from
-    /// its latest sample.
+    /// Numbers interpolated; text held from its latest sample.
     fn cells_at(&self, at: &[f64]) -> Vec<Value> {
         match self {
             Samples::Numbers(s) => a::align(s, at).into_iter().map(number_cell).collect(),
@@ -258,9 +249,8 @@ fn number_cell(v: f64) -> Value {
     if v.is_finite() { json!(v) } else { Value::Null }
 }
 
-/// `table` for `logs export`, which also takes text fields. Fields of the
-/// first field's message and instance are read off the same records, so
-/// records sharing a timestamp (PARM at boot) keep their own values.
+/// Also takes text fields. Fields sharing the first field's message and instance read the same
+/// records, so duplicate timestamps (PARM at boot) keep their own values.
 fn export_table(log: &a::Log, specs: &[a::FieldSpec], range: &a::Range, rate: Option<f64>) -> CliResult<(Vec<f64>, Vec<Vec<Value>>)> {
     let all: Vec<Samples> = specs.iter().map(|s| Samples::read(log, s)).collect::<Result<_, _>>()?;
     let t = match rate {

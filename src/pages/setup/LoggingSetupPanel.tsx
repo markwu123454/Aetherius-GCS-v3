@@ -12,11 +12,7 @@ interface LoggingSetupPanelProps {
     firmware: VehicleFirmware;
 }
 
-/**
- * A bitmask param as one tickbox per documented bit, labelled from the param
- * reference. Each tick writes the whole mask with just that bit flipped, so
- * bits the reference doesn't document are carried through untouched.
- */
+/** Writes the whole mask with one bit flipped, so undocumented bits are preserved. */
 function BitmaskRow({ctx, spec}: {ctx: ParamContext; spec: RowSpec}) {
     const entry = ctx.live.get(spec.name);
     const bits = ctx.defs.get(spec.name)?.bitmask ?? [];
@@ -50,8 +46,6 @@ function BitmaskRow({ctx, spec}: {ctx: ParamContext; spec: RowSpec}) {
     );
 }
 
-/** Bitmask params get tickboxes; everything else the Motors panel's row
- * (a select when the reference names the values, a number otherwise). */
 function LogRow({ctx, spec}: {ctx: ParamContext; spec: RowSpec}) {
     return ctx.defs.get(spec.name)?.bitmask ? <BitmaskRow ctx={ctx} spec={spec}/> : <ParamRow ctx={ctx} spec={spec}/>;
 }
@@ -71,8 +65,7 @@ function LogSection({ctx, title, rows}: {ctx: ParamContext; title: string; rows:
     );
 }
 
-// Rows the firmware doesn't have (older releases predate the rate limits,
-// for one) are skipped by `LogSection`, so one list serves every version.
+// `LogSection` skips rows the firmware doesn't have.
 
 const CONTENT_ROWS: RowSpec[] = [{name: "LOG_BITMASK", label: "Logged messages"}];
 
@@ -104,11 +97,7 @@ const IMU_ROWS: RowSpec[] = [
     {name: "INS_RAW_LOG_OPT", label: "Raw IMU logging"},
 ];
 
-/**
- * Onboard (dataflash) logging: which messages are written, how fast, where
- * to, and when files are started and pruned — plus the IMU batch sampler,
- * whose high-rate raw samples are what vibration/FFT analysis needs.
- */
+/** Includes the IMU batch sampler, which vibration/FFT analysis needs. */
 export default function LoggingSetupPanel({live, onSet, firmware}: LoggingSetupPanelProps) {
     const reboot = useReboot();
     const sheetState = useParamSheet(firmware);

@@ -1,21 +1,11 @@
 /**
- * ArduPilot's own compass-calibration coverage sphere: an icosahedron (12
- * vertices, 20 triangular faces) with each face split into 4 sub-triangles,
- * for 80 total sections — exactly matching `AP_GeodesicGrid`
- * (`libraries/AP_Math/AP_GeodesicGrid.h`/`.cpp`), which is what
- * `MAG_CAL_PROGRESS`'s 80-bit `completion_mask` is indexed against.
+ * ArduPilot's compass coverage sphere (`AP_GeodesicGrid`): an icosahedron with each of its 20
+ * faces split in 4, giving the 80 sections of `MAG_CAL_PROGRESS.completion_mask`.
  *
- * The 12 vertices and 20 triangles below are ArduPilot's own table, ported
- * exactly from `libraries/AP_Math/tools/geodesic_grid/icosahedron.py`
- * (golden-ratio icosahedron; the second 10 triangles are the first 10's
- * antipodal negation, matching that script's `_first_half`/`_second_half`) —
- * so each section's *triangle* (one of 20, ~22° across) is exact. The 4-way
- * split within a triangle (a corner region per vertex, plus the inverted
- * center) is the standard geodesic subdivision scheme, not independently
- * verified bit-for-bit against ArduPilot's own `_subtriangle_index()` — so a
- * dot could occasionally land in a neighboring quadrant of its correct
- * triangle. Good enough to show which general direction still needs
- * rotating through; not survey-grade.
+ * Vertices and triangles are ported from
+ * `libraries/AP_Math/tools/geodesic_grid/icosahedron.py`. The 4-way split is the standard
+ * scheme, UNVERIFIED against `_subtriangle_index()`, so a section could land in a neighboring
+ * quadrant.
  */
 
 export interface Vec3 {
@@ -25,9 +15,9 @@ export interface Vec3 {
 }
 
 export interface CompassCalSection {
-    /** 0-79, matches the bit index into `MAG_CAL_PROGRESS.completion_mask`. */
+    /** Bit index into `MAG_CAL_PROGRESS.completion_mask`. */
     index: number;
-    /** Unit vector, this section's representative direction in body frame. */
+    /** Unit vector in body frame. */
     direction: Vec3;
 }
 
@@ -53,12 +43,10 @@ const VERTICES: Vec3[] = [
     {x: 0, y: GOLDEN_RATIO, z: 1}, {x: 0, y: GOLDEN_RATIO, z: -1}, {x: 0, y: -GOLDEN_RATIO, z: 1}, {x: 0, y: -GOLDEN_RATIO, z: -1},
 ].map(normalize);
 
-/** Each of the 12 vertices above is the negation of exactly one other (the
- * icosahedron is centrally symmetric) — this is that pairing, used to build
- * the second 10 triangles from the first 10 without re-deriving coordinates. */
+/** Index of each vertex's negation, used to build the second 10 triangles from the first. */
 const ANTIPODE = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8];
 
-// `icosahedron.py`'s `_first_half`, as vertex indices into `VERTICES` above.
+// `icosahedron.py`'s `_first_half`, as indices into `VERTICES`.
 const FIRST_HALF_TRIANGLES: [number, number, number][] = [
     [2, 7, 3],
     [7, 3, 11],
@@ -81,9 +69,6 @@ const TRIANGLES: [number, number, number][] = [
 
 export const COMPASS_CAL_SECTION_COUNT = 80;
 
-/** Actual triangle vertices for each of the 80 sub-triangle faces (on the
- * unit sphere). Used by `CoverageSphere` to render filled faces rather than
- * dots, so the geodesic subdivision is visually obvious. */
 export interface CompassCalFace {
     index: number;
     v0: Vec3;
@@ -91,7 +76,7 @@ export interface CompassCalFace {
     v2: Vec3;
 }
 
-/** All 80 sections, index order matching `completion_mask`'s bit order. */
+/** In `completion_mask` bit order. */
 export const COMPASS_CAL_SECTIONS: CompassCalSection[] = TRIANGLES.flatMap(([ia, ib, ic], triangleIndex) => {
     const a = VERTICES[ia];
     const b = VERTICES[ib];
@@ -100,8 +85,8 @@ export const COMPASS_CAL_SECTIONS: CompassCalSection[] = TRIANGLES.flatMap(([ia,
     const midBC = midpoint(b, c);
     const midCA = midpoint(c, a);
 
-    // Corner sub-triangle at each vertex, then the inverted center one —
-    // section index within the triangle (j) is this array's position.
+    // Corner sub-triangles, then the center; the array position is the section index within the
+    // triangle.
     const subDirections = [
         centroid(a, midAB, midCA),
         centroid(midAB, b, midBC),
@@ -112,8 +97,7 @@ export const COMPASS_CAL_SECTIONS: CompassCalSection[] = TRIANGLES.flatMap(([ia,
     return subDirections.map((direction, j) => ({index: triangleIndex * 4 + j, direction}));
 });
 
-/** The three corner vertices (on the unit sphere) for each of the 80 faces,
- * same index order as `COMPASS_CAL_SECTIONS`. */
+/** Same order as `COMPASS_CAL_SECTIONS`. */
 export const COMPASS_CAL_FACES: CompassCalFace[] = TRIANGLES.flatMap(([ia, ib, ic], triangleIndex) => {
     const a = VERTICES[ia];
     const b = VERTICES[ib];
@@ -129,9 +113,7 @@ export const COMPASS_CAL_FACES: CompassCalFace[] = TRIANGLES.flatMap(([ia, ib, i
     ];
 });
 
-/** Reads bit `section` (0-79) out of `MAG_CAL_PROGRESS`'s 10-byte
- * `completionMask` — bit `section % 8` of byte `Math.floor(section / 8)`,
- * ArduPilot's own packing (`CompassCalibrator::update_completion_mask`). */
+/** Packed as in ArduPilot's `CompassCalibrator::update_completion_mask`. */
 export function sectionCovered(mask: number[], section: number): boolean {
     const byte = mask[Math.floor(section / 8)] ?? 0;
     return (byte & (1 << section % 8)) !== 0;

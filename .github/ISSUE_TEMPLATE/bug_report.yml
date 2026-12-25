@@ -1,5 +1,4 @@
-# Field ids here are also the query parameters the app's Report a bug dialog
-# fills in (src/lib/feedback/feedback.ts) — rename one in both places.
+# Field ids are also query params in src/lib/feedback/feedback.ts; rename in both.
 name: Bug report
 description: Something in Aetherius GCS didn't work the way it should.
 labels: ["bug"]

@@ -1,5 +1,4 @@
-# Field ids here are also the query parameters the app's Request a feature
-# dialog fills in (src/lib/feedback/feedback.ts) — rename one in both places.
+# Field ids are also query params in src/lib/feedback/feedback.ts; rename in both.
 name: Feature request
 description: Something Aetherius GCS doesn't do yet, or could do better.
 labels: ["enhancement"]

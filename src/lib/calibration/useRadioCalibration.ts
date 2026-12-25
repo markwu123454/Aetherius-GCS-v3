@@ -20,20 +20,16 @@ export interface CalibrationStep {
     id: string;
     function: StickFunction | null;
     role: StepRole;
-    /** Whether this step advances itself once a channel settles (true), or
-     * needs a manual "Continue" click (false) — mirrors QGroundControl's
-     * `nextButtonFn` being null vs set for a given state. */
+    /** Advances once a channel settles, rather than on "Continue". */
     auto: boolean;
     instruction: string;
-    /** Which physical direction this step is asking for, for the stick
-     * diagram — `null` for steps not about one specific stick movement. */
+    /** For the stick diagram; `null` for steps not about one stick movement. */
     direction: {axis: "vertical" | "horizontal"; sign: 1 | -1} | null;
 }
 
 /**
- * Mirrors QGroundControl's own RC calibration state machine
- * (`RemoteControlCalibrationController`'s `_stateMachine`), scoped to the
- * four primary axes — no PX4-style extension axes, no joystick mode.
+ * QGroundControl's RC calibration state machine (`RemoteControlCalibrationController`), limited
+ * to the four primary axes.
  */
 export const STEPS: CalibrationStep[] = [
     {
@@ -128,17 +124,12 @@ export const STEPS: CalibrationStep[] = [
     },
 ];
 
-// ArduPilot's own firmware defaults, and the exact thresholds
-// `RadioComponentController`'s constructor uses — matched here rather than
-// invented, since they're tuned against real transmitter noise.
+// QGroundControl's thresholds, tuned against real transmitter noise.
 const CENTER = 1500;
-/** How far a channel must move from where it was when the current step
- * began before it's "being moved" rather than noise. */
+/** How far a channel must move to count as moved rather than noise. */
 const MOVE_DELTA = 300;
-/** How little a channel may drift, once selected, while still counting as
- * holding still at its extreme. */
+/** Drift allowed while still counting as held still. */
 const SETTLE_DELTA = 20;
-/** How long it must hold that still before the extreme is accepted. */
 const SETTLE_MS = 1000;
 
 function message(error: unknown): string {
@@ -151,9 +142,6 @@ interface Detecting {
     settleStart: number | null;
 }
 
-/** The channel currently claimed for a function, read back out of
- * `results` rather than tracked separately — one source of truth for
- * "who has this function so far". */
 function channelForFunction(results: Map<number, ChannelCalInfo>, fn: StickFunction): number | null {
     for (const [channel, info] of results) {
         if (info.function === fn) {
@@ -164,13 +152,9 @@ function channelForFunction(results: Map<number, ChannelCalInfo>, fn: StickFunct
 }
 
 /**
- * Re-implements QGroundControl's own RC calibration algorithm
- * (`RemoteControlCalibrationController`): trim is a single snapshot taken
- * the moment the operator confirms everything is at rest ("neutral" step),
- * not asked for again later. Each of Throttle/Yaw/Roll/Pitch is identified
- * by which channel actually moves — not assumed from `RCMAP_*` — detecting
- * reversal in the process. Anything left over (switches, dials) is swept
- * for min/max only, with no trim or identity of its own.
+ * QGroundControl's algorithm: trim is captured once at "neutral", and each function's channel
+ * and reversal are detected by movement rather than taken from `RCMAP_*`. Leftover channels get
+ * min/max only.
  */
 export function useRadioCalibration(
     channels: number[] | null,
@@ -182,15 +166,10 @@ export function useRadioCalibration(
     const [error, setError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
 
-    // Mirrored alongside the state so effects always read the latest value
-    // synchronously, without waiting for a re-render.
+    // So effects read the latest value without waiting for a render.
     const resultsRef = useRef(results);
     const trimsRef = useRef<Map<number, number>>(new Map());
-    // The channel values "when the current detect step began" — QGC
-    // re-snapshots this on every state transition (`_saveCurrentRawValues`,
-    // called from `_advanceState`), not just once at the very start; reusing
-    // a single wizard-start snapshot for every axis would compare a step's
-    // movement against a baseline that's steps stale.
+    // Re-captured for every detect step, so movement isn't judged against a stale baseline.
     const startValuesRef = useRef<number[]>([]);
     const snapshotStepRef = useRef(-1);
     const detectingRef = useRef<Detecting | null>(null);
@@ -220,9 +199,7 @@ export function useRadioCalibration(
         setResultsBoth(new Map());
     }, [setResultsBoth]);
 
-    // Manual advance — only meaningful for the two non-auto steps
-    // ("neutral" and "switches"); every step in between advances itself once
-    // a channel actually settles at its extreme.
+    // Only for the non-auto steps, "neutral" and "switches".
     const next = useCallback(() => {
         if (!step || step.auto || !channels) {
             return;
@@ -233,11 +210,8 @@ export function useRadioCalibration(
         setStepIndex((index) => index + 1);
     }, [step, channels]);
 
-    // Drives every auto step: detect which channel moved (the "detect" half
-    // of a function pair) or wait for the already-claimed one to settle at
-    // its opposite extreme (the "confirm" half). Mirrors
-    // `_inputStickDetect`/`_inputStickMin` exactly, including their
-    // thresholds.
+    // Detect which channel moved, or confirm the claimed one settled at its other extreme.
+    // Mirrors QGC's `_inputStickDetect`/`_inputStickMin`.
     useEffect(() => {
         if (!step || !step.auto || !step.function || !channels) {
             return;
@@ -245,8 +219,6 @@ export function useRadioCalibration(
         const fn = step.function;
 
         if (step.role === "detect") {
-            // A fresh detect step needs a fresh "what did every channel look
-            // like when this step began" baseline — see `startValuesRef`.
             if (snapshotStepRef.current !== stepIndex) {
                 startValuesRef.current = [...channels];
                 snapshotStepRef.current = stepIndex;
@@ -285,8 +257,6 @@ export function useRadioCalibration(
                 return;
             }
 
-            // A non-reversed channel reads higher than where it started;
-            // one that moved the "wrong" way is reversed.
             const reversed = value < (startValues[detecting.channel] ?? CENTER);
             const updated = new Map(resultsRef.current);
             updated.set(detecting.channel, {
@@ -302,13 +272,10 @@ export function useRadioCalibration(
             return;
         }
 
-        // role === "confirm" — waiting for the channel this function already
-        // claimed to cross back past center and settle at the other extreme.
-        // Unlike "detect", this is judged against the fixed center point,
-        // not a per-step snapshot.
+        // Confirm is judged against the fixed center, not the per-step snapshot.
         const channel = channelForFunction(resultsRef.current, fn);
         if (channel === null) {
-            return; // shouldn't happen — "detect" always precedes "confirm"
+            return; // shouldn't happen: "detect" always precedes "confirm"
         }
         const info = resultsRef.current.get(channel)!;
         const value = channels[channel];
@@ -339,10 +306,7 @@ export function useRadioCalibration(
             ...info,
             min: info.reversed ? info.min : value,
             max: info.reversed ? value : info.max,
-            // ArduPilot doesn't use throttle trim for non-reversed throttle
-            // at all, but QGC still captures it as this low extreme rather
-            // than the step-0 snapshot — matched here for parity, and it's
-            // where the stick actually ends up regardless.
+            // Matches QGC; ArduPilot ignores throttle trim when not reversed.
             trim: fn === "throttle" ? value : info.trim,
         });
         setResultsBoth(updated);
@@ -350,9 +314,7 @@ export function useRadioCalibration(
         setStepIndex((index) => index + 1);
     }, [channels, step, stepIndex, setResultsBoth]);
 
-    // Sweeps every not-yet-claimed channel for min/max while on the
-    // "switches" step — no settle-detection needed, a switch or dial doesn't
-    // need to be held still, just passed through its range.
+    // Switches and dials only need sweeping, not holding still.
     useEffect(() => {
         if (!step || step.id !== "switches" || !channels) {
             return;
@@ -387,18 +349,15 @@ export function useRadioCalibration(
         try {
             const throttleChannel = channelForFunction(resultsRef.current, "throttle");
             const throttleInfo = throttleChannel !== null ? resultsRef.current.get(throttleChannel) : undefined;
-            // Same safety rule QGC applies: a genuinely reversed throttle on
-            // a multirotor is refused rather than saved — firmware doesn't
-            // uniformly handle that safely at power-up.
+            // As in QGC: firmware doesn't handle reversed throttle on a multirotor safely at
+            // power-up.
             if (vehicleKind === "multirotor" && throttleInfo?.reversed) {
                 throw new Error(
                     "Throttle appears reversed on this receiver. Refusing to save — check its wiring/channel before recalibrating.",
                 );
             }
 
-            // ArduPilot's reversed-channel parameter changed name and value
-            // scheme across firmware versions; QGC checks which one exists
-            // rather than assuming.
+            // The reversed param changed name and values across ArduPilot versions.
             const reversedIsBool = live.has("RC1_REVERSED");
 
             for (const [index, info] of resultsRef.current) {
@@ -408,12 +367,9 @@ export function useRadioCalibration(
                 await setParam(`RC${channel}_TRIM`, info.trim);
 
                 if (info.function) {
-                    // ArduPilot reads a higher pitch PWM as nose up, so a
-                    // non-reversed pitch channel is one whose value drops
-                    // when the stick goes up — the opposite of what "detect"
-                    // calls non-reversed. Every vehicle type: QGC applies
-                    // this flip only on multirotors because it never writes
-                    // reversal on a plane at all, but this does.
+                    // ArduPilot reads higher pitch PWM as nose up, the opposite of what
+                    // "detect" assumes. QGC only flips multirotors because it never writes
+                    // reversal on planes.
                     const paramReversed = info.function === "pitch" ? !info.reversed : info.reversed;
                     const paramName = reversedIsBool ? `RC${channel}_REVERSED` : `RC${channel}_REV`;
                     await setParam(paramName, reversedIsBool ? (paramReversed ? 1 : 0) : paramReversed ? -1 : 1);

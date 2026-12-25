@@ -30,8 +30,6 @@ function pct(value: number, min: number, max: number): number {
     return Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
 }
 
-// ── Vertical bar (bottom dock) ─────────────────────────────────────────────
-
 interface VerticalBarProps {
     hasScale: boolean;
     currentPct: number;
@@ -57,8 +55,6 @@ function VerticalBar({hasScale, currentPct, trimPct}: VerticalBarProps) {
     );
 }
 
-// ── Horizontal bar (side dock) ─────────────────────────────────────────────
-
 interface HorizontalBarProps {
     hasScale: boolean;
     currentPct: number;
@@ -83,8 +79,6 @@ function HorizontalBar({hasScale, currentPct, trimPct}: HorizontalBarProps) {
         </div>
     );
 }
-
-// ── Bottom dock: vertical channel strips ───────────────────────────────────
 
 function BottomStrip({ch, pwm}: {ch: ChannelData; pwm: number | undefined}) {
     const trimPct = ch.hasScale ? pct(ch.trim, ch.min, ch.max) : 0;
@@ -120,8 +114,6 @@ function BottomLayout({channels, outputs}: {channels: ChannelData[]; outputs: Ma
         </div>
     );
 }
-
-// ── Side dock: horizontal rows ─────────────────────────────────────────────
 
 function SideRow({ch, pwm}: {ch: ChannelData; pwm: number | undefined}) {
     const trimPct = ch.hasScale ? pct(ch.trim, ch.min, ch.max) : 0;
@@ -159,8 +151,6 @@ function SideLayout({channels, outputs}: {channels: ChannelData[]; outputs: Map<
         </div>
     );
 }
-
-// ── Panel ──────────────────────────────────────────────────────────────────
 
 export default function ServoOutputsPanel({area}: {area: PanelArea}) {
     const connection = useConnection();

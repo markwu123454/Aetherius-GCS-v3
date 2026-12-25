@@ -26,18 +26,16 @@ pub struct VehicleSnapshot {
     pub battery_percent: Option<i8>,
     pub gps_fix: Option<u8>,
     pub satellites: Option<u8>,
-    /// Resolved from HEARTBEAT's `mavtype`. `None` until the first heartbeat.
+    /// From HEARTBEAT; `None` until the first.
     pub vehicle_kind: Option<VehicleKind>,
     pub hdop: Option<f32>,
-    /// Degrees, decimal. `None` until the first GLOBAL_POSITION_INT arrives —
-    /// distinct from a real 0,0 fix, which is a legitimate place on Earth.
+    /// Degrees. `None` until the first GLOBAL_POSITION_INT.
     pub lat: Option<f64>,
     pub lon: Option<f64>,
-    /// Meters above the home/origin altitude, not above sea level.
+    /// Meters above home, not sea level.
     pub relative_alt: Option<f32>,
-    /// Degrees, 0-359. `None` when the vehicle hasn't reported a heading yet.
+    /// Degrees, 0-359.
     pub heading: Option<f32>,
-    /// Milliseconds since the last heartbeat, so the UI can go stale on its own.
     pub since_heartbeat_ms: Option<u64>,
     pub battery_consumed_mah: Option<f32>,
     pub comm_drop_percent: Option<f32>,
@@ -47,74 +45,53 @@ pub struct VehicleSnapshot {
     pub roll_deg: Option<f32>,
     pub pitch_deg: Option<f32>,
     pub groundspeed: Option<f32>,
-    /// True airspeed from the pitot sensor, meters/second. Only meaningful on planes.
+    /// m/s, from the pitot sensor. Only meaningful on planes.
     pub airspeed: Option<f32>,
-    /// Meters/second, positive climbing.
+    /// m/s, positive climbing.
     pub climb_rate: Option<f32>,
-    /// VFR_HUD's throttle output, 0-100 percent.
+    /// 0-100 percent.
     pub throttle: Option<u16>,
     pub home_lat: Option<f64>,
     pub home_lon: Option<f64>,
-    /// Raw MAV_SYS_STATUS_SENSOR bitmasks, forwarded as-is — the frontend
-    /// decodes individual bits into a named checklist.
+    /// Raw MAV_SYS_STATUS_SENSOR bitmasks, decoded by the frontend.
     pub sensors_present: Option<u32>,
     pub sensors_enabled: Option<u32>,
     pub sensors_health: Option<u32>,
-    /// Degrees/second, from ATTITUDE's rollspeed/pitchspeed/yawspeed — how fast
-    /// the vehicle is currently rotating on each axis. Used to gate gyro
-    /// calibration on the vehicle actually being still.
+    /// Attitude in degrees, rates in degrees/second. Rates gate gyro calibration on the vehicle
+    /// being still.
     pub yaw_deg: Option<f32>,
     pub roll_rate_dps: Option<f32>,
     pub pitch_rate_dps: Option<f32>,
     pub yaw_rate_dps: Option<f32>,
-    /// WIND: estimated wind direction (degrees, the direction the wind is coming
-    /// FROM) and horizontal speed (m/s). ArduPilot-specific message.
+    /// Degrees the wind comes FROM, and m/s. ArduPilot-specific.
     pub wind_dir: Option<f32>,
     pub wind_speed: Option<f32>,
-    /// NAV_CONTROLLER_OUTPUT: distance to the active waypoint (meters) and
-    /// lateral cross-track deviation from the intended track (meters, signed).
+    /// Meters to the active waypoint, and signed cross-track error in meters.
     pub wp_dist: Option<u16>,
     pub xtrack_error: Option<f32>,
-    /// POWER_STATUS: FC board 5V rail (volts) and servo rail (volts). A Vcc
-    /// sag below ~4.8V is a sign the BEC is struggling; below ~4.5V the FC
-    /// itself may brownout.
+    /// FC 5V rail and servo rail, volts. Below ~4.8V the BEC is struggling; below ~4.5V the FC
+    /// may brown out.
     pub board_voltage: Option<f32>,
     pub servo_voltage: Option<f32>,
-    /// MISSION_CURRENT: sequence number of the currently active mission item.
     pub current_wp: Option<u16>,
-    /// AUTOPILOT_VERSION's `flight_sw_version`, unpacked MSB to LSB. `None`
-    /// until the one-shot request (`link::request_autopilot_version`) is
-    /// answered.
+    /// From AUTOPILOT_VERSION; `None` until the one-shot request is answered.
     pub flight_sw_major: Option<u8>,
     pub flight_sw_minor: Option<u8>,
     pub flight_sw_patch: Option<u8>,
     /// FIRMWARE_VERSION_TYPE: 0 dev, 64 alpha, 128 beta, 192 rc, 255 official.
     pub flight_sw_version_type: Option<u8>,
-    /// HW/board version — the first 16 bits are ArduPilot's own board-type
-    /// enumeration (`Tools/AP_Bootloader/board_types.txt`), the rest a
-    /// silicon ID. Forwarded raw; the frontend doesn't resolve it to a name
-    /// since the USB vendor/product match already gives a friendlier one.
+    /// First 16 bits are ArduPilot's board type (`Tools/AP_Bootloader/board_types.txt`), the
+    /// rest a silicon ID.
     pub board_version: Option<u32>,
     pub board_vendor_id: Option<u16>,
     pub board_product_id: Option<u16>,
-    /// First 8 bytes of the firmware's git hash, hex-encoded. `None` if the
-    /// board reported an all-zero hash (not built with one).
+    /// First 8 bytes of the git hash, hex; `None` if all-zero.
     pub flight_custom_version: Option<String>,
-    /// The board's own hardware UID, hex-encoded — `uid2` (18 bytes) if the
-    /// board populates it, falling back to the legacy `uid` (8 bytes) per
-    /// the MAVLink spec's own guidance, `None` if both come back all-zero
-    /// (a board too old to report either). Used to key per-vehicle storage
-    /// (`vehicle_profile.rs`) so two different aircraft's dataflash logs
-    /// can't collide — not derived from `sysid`, which is just the
-    /// configurable `SYSID_THISMAV` parameter and collides constantly
-    /// across different vehicles left at its default.
+    /// Hex `uid2`, or the legacy `uid`; `None` if both are all-zero. Keys per-vehicle storage,
+    /// since `sysid` is often left at its default and collides.
     pub board_uid: Option<String>,
 }
 
-/// Fold one message into the snapshot. Only the messages the status strip
-/// actually needs are handled; everything else is ignored rather than stored.
-/// Each arm hands off to the file that owns that message type, so no two
-/// files ever need to agree on how to fill in the same field.
 pub fn apply(snapshot: &mut VehicleSnapshot, message: &MavMessage) {
     match message {
         MavMessage::HEARTBEAT(data) => heartbeat::apply(snapshot, data),
@@ -175,12 +152,8 @@ pub fn apply(snapshot: &mut VehicleSnapshot, message: &MavMessage) {
             snapshot.sensors_present = Some(data.onboard_control_sensors_present.bits());
             snapshot.sensors_enabled = Some(data.onboard_control_sensors_enabled.bits());
             snapshot.sensors_health = Some(data.onboard_control_sensors_health.bits());
-            // ArduPilot only marks the prearm bit enabled while at least one
-            // arming check is (`ARMING_CHECK`/`ARMING_SKIPCHK`), and only ever
-            // sets it healthy inside that branch — so with every check skipped
-            // the health bit stays clear forever even though nothing stands
-            // in the way of arming. A bit that isn't enabled carries no
-            // health per MAVLink's own convention; read it as nothing failing.
+            // ArduPilot only reports prearm health while at least one arming check is enabled,
+            // so a disabled bit means nothing is failing.
             let prearm = MavSysStatusSensor::MAV_SYS_STATUS_PREARM_CHECK;
             snapshot.prearm_pass = Some(
                 !data.onboard_control_sensors_enabled.contains(prearm)

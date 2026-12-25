@@ -9,8 +9,7 @@ interface StatusTextEvent {
     text: string;
 }
 
-/** MAV_SEVERITY_NOTICE and worse (lower numbers are more severe) — the
- * "Disarm to allow calibration" refusal is sent at NOTICE. */
+/** "Disarm to allow calibration" is sent at NOTICE; lower is more severe. */
 const NOTICE_SEVERITY = 5;
 
 function message(error: unknown): string {
@@ -18,15 +17,8 @@ function message(error: unknown): string {
 }
 
 /**
- * ArduPilot's level horizon (`MAV_CMD_PREFLIGHT_CALIBRATION` param5=2) is one
- * blocking command: a full gyro calibration, then a 400 ms accel average
- * saved as AHRS_TRIM_X/Y. Its only ack is a bare ACCEPTED/FAILED, so the
- * reason for a failure ("trim over maximum of 10 degrees", "Disarm to allow
- * calibration") only arrives as STATUSTEXT — the last warning seen during
- * the run is surfaced as the error instead of the raw MAV_RESULT.
- *
- * The new trim needs no refresh: ArduPilot's `set_and_save` pushes
- * PARAM_VALUE for each axis, which the live parameter store already picks up.
+ * The ack is a bare ACCEPTED/FAILED and the reason only arrives as STATUSTEXT, so the last
+ * warning during the run becomes the error. ArduPilot pushes the new trims itself.
  */
 export function useLevelCalibration() {
     const [phase, setPhase] = useState<Phase>("idle");

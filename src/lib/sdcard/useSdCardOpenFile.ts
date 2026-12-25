@@ -13,21 +13,13 @@ export interface SdCardOpenFile {
     error: string | null;
     select: (path: string) => void;
     save: () => Promise<void>;
-    /** Drops the currently-open file if it's the one that just got deleted,
-     * renamed, or moved out from under the editor — same trigger as the
-     * live Scripting page's `onPathRemoved`, just simpler since there's
-     * only ever one file open here. */
+    /** For a file deleted, renamed or moved out from under the editor. */
     forget: (path: string) => void;
 }
 
 /**
- * One Monaco model at a time for whichever SD-card script is open — unlike
- * the live Scripting page's `useOpenScripts`, which keeps a model per file
- * alive for the page's whole lifetime so switching between many open files
- * is instant and each keeps its own undo history. SD Card editing is
- * typically a couple of scripts off a card, not a large multi-file
- * session, so re-reading from disk on every switch (a local read, not a
- * MAVLink FTP fetch) is cheap enough to trade for the simpler lifecycle.
+ * One model at a time, unlike `useOpenScripts`: re-reading a local file on each switch is
+ * cheap.
  */
 export function useSdCardOpenFile(editor: monaco.editor.IStandaloneCodeEditor | null, folder: string | null): SdCardOpenFile {
     const [path, setPath] = useState<string | null>(null);
@@ -37,8 +29,6 @@ export function useSdCardOpenFile(editor: monaco.editor.IStandaloneCodeEditor | 
     const pathRef = useRef<string | null>(null);
     pathRef.current = path;
 
-    // A folder change (a fresh `chooseFolder()` pick) invalidates whatever
-    // was open under the old one rather than trying to keep it around.
     useEffect(() => {
         setPath(null);
         setDirty(false);
@@ -61,10 +51,8 @@ export function useSdCardOpenFile(editor: monaco.editor.IStandaloneCodeEditor | 
             setError(null);
             setPath(nextPath);
             setDirty(false);
-            // `try` around the call itself, not just a `.catch()` after it —
-            // `readSdcardFile` throws synchronously (via `requireBackend`)
-            // outside the desktop app, before there's a promise to attach
-            // `.catch()` to.
+            // `readSdcardFile` throws synchronously outside the desktop app, so `.catch()`
+            // alone isn't enough.
             try {
                 readSdcardFile(folder, nextPath)
                     .then((content) => editor.setValue(content))
@@ -90,9 +78,7 @@ export function useSdCardOpenFile(editor: monaco.editor.IStandaloneCodeEditor | 
         }
     }, [editor, folder]);
 
-    // Kept current via a ref rather than in `addAction`'s dependency array —
-    // the action is registered once per editor instance, same reasoning as
-    // `useOpenScripts`.
+    // A ref because the action is registered once per editor.
     const saveRef = useRef(save);
     saveRef.current = save;
 

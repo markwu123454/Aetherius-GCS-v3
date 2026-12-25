@@ -7,13 +7,7 @@ interface StickLayout {
     horizontal: StickFunction;
 }
 
-/**
- * Which function pair lives on which physical stick, for the two transmitter
- * modes that cover the vast majority of real transmitters (QGroundControl
- * also supports Modes 3/4, rarer reversed-throttle variants of these two —
- * left out here). Throttle and Yaw are always paired on one stick, Pitch and
- * Roll on the other; the mode only decides which stick gets which pair.
- */
+/** Modes 1 and 2 only; the rarer 3 and 4 are left out. */
 const MODE_LAYOUT: Record<RadioMode, {left: StickLayout; right: StickLayout}> = {
     1: {left: {vertical: "pitch", horizontal: "yaw"}, right: {vertical: "throttle", horizontal: "roll"}},
     2: {left: {vertical: "throttle", horizontal: "yaw"}, right: {vertical: "pitch", horizontal: "roll"}},
@@ -64,17 +58,10 @@ function StickCircle({layout, direction}: {layout: StickLayout; direction: Stick
 
 interface RadioStickDiagramProps {
     mode: RadioMode;
-    /** The function and direction the current step is asking for — `null`
-     * shows both sticks centered (the "neutral"/"switches"/"save" steps). */
+    /** `null` shows both sticks centered. */
     direction: {function: StickFunction; axis: "vertical" | "horizontal"; sign: 1 | -1} | null;
 }
 
-/**
- * The one piece of QGC's Radio Setup screen that isn't just a live readout —
- * a plain legend disambiguating which physical stick movement corresponds to
- * which function, since "Roll" and "Yaw" mean nothing to an operator who
- * hasn't memorized the convention.
- */
 export default function RadioStickDiagram({mode, direction}: RadioStickDiagramProps) {
     const layout = MODE_LAYOUT[mode];
     const forStick = (stick: StickLayout): StickDirection | null =>

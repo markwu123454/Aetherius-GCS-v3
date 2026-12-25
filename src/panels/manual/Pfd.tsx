@@ -4,19 +4,14 @@ import {useSettings} from "@/lib/settings/useSettings.ts";
 import {convertSpeed, speedUnitDef} from "@/lib/units/speed.ts";
 import {altitudeUnitDef, convertAltitude} from "@/lib/units/altitude.ts";
 
-/** Radius the horizon ball fills. Bank ticks are painted on its own rim;
- * everything heading-related lives further out, in the annulus between here
- * and the bezel. */
+/** Heading marks live outside this, in the annulus up to the bezel. */
 const HORIZON_R = 34;
 const BEZEL_R = 46;
-/** SVG units per degree of pitch. Chosen so a generous ±30° pitch range still
- * keeps the horizon line inside the disc rather than pinned at its edge. */
+/** Keeps the horizon line inside the disc at ±30° pitch. */
 const PX_PER_PITCH_DEG = 0.85;
-/** Pitch-ladder rungs. Solid = climbing, dashed = descending — the line style
- * carries the sign, so labels never need a "−10" that fights for space. */
+/** Solid = climbing, dashed = descending, so labels need no sign. */
 const PITCH_RUNGS = [10, 20, 30];
-/** Bank-scale ticks, painted on the horizon ball's own rim so they rotate
- * with roll — 0/30/60 are major (longer, thicker), the rest minor. */
+/** 0/30/60 are major. */
 const BANK_TICKS = [0, 10, 20, 30, 45, 60];
 const HEADING_MAJOR_TICKS = [0, 90, 180, 270];
 const HEADING_MINOR_TICKS = [30, 60, 120, 150, 210, 240, 300, 330];
@@ -25,29 +20,17 @@ interface AttitudeIndicatorProps {
     heading: number;
     roll: number;
     pitch: number;
-    /** No link has ever reported anything — shown as a flat, unlit disc
-     * rather than a fake level horizon. */
+    /** Nothing was ever reported: a flat, unlit disc rather than a fake level horizon. */
     unknown: boolean;
-    /** Connected, but ATTITUDE specifically hasn't arrived yet — kept
-     * distinct from `unknown` since heading (from position, not attitude)
-     * can already be live while this still isn't. */
+    /** ATTITUDE hasn't arrived. Separate from `unknown` because heading may already be live. */
     attitudeUnknown: boolean;
-    /** Unit abbreviation for the GS corner label, following the operator's
-     * speed unit preference — the flanking tape itself is scaled the same
-     * way, by the caller. */
+    /** For the GS corner label. */
     speedSuffix: string;
-    /** Same as `speedSuffix`, for the ALT corner label. */
+    /** For the ALT corner label. */
     altSuffix: string;
 }
 
-/**
- * Horizon ball with a bank-angle scale and pitch ladder painted on it, plus a
- * quiet heading ring in the annulus outside — the ring costs no space the
- * ball would otherwise use. No heading letters or numbers on the ring itself:
- * that precision already lives in the text readout below the instrument, and
- * on the map. This instrument's job is answering "is the vehicle doing
- * something it shouldn't" at a glance, not being a manual flight reference.
- */
+/** The heading ring has no letters or numbers; the readout has the precise value. */
 function AttitudeIndicator({heading, roll, pitch, unknown, attitudeUnknown, speedSuffix, altSuffix}: AttitudeIndicatorProps) {
     const clipId = useId();
     const showAttitude = !unknown && !attitudeUnknown;
@@ -73,9 +56,8 @@ function AttitudeIndicator({heading, roll, pitch, unknown, attitudeUnknown, spee
 
             {showAttitude ? (
                 <g clipPath={`url(#${clipId})`}>
-                    {/* Pitch shifts the ladder first, in the aircraft's own frame;
-                        roll then banks that whole shifted picture around the
-                        center — same order a real ADI composes the two in. */}
+                    {/* Pitch in the aircraft's frame first, then roll around the center, as
+                        in a real ADI. */}
                     <g transform={`rotate(${-roll} 50 50)`}>
                         <g transform={`translate(0 ${pitch * PX_PER_PITCH_DEG})`}>
                             <rect x={-100} y={-300} width={300} height={350} className="fill-blue-60"/>
@@ -115,7 +97,6 @@ function AttitudeIndicator({heading, roll, pitch, unknown, attitudeUnknown, spee
                 <circle cx={50} cy={50} r={HORIZON_R} className="fill-layer-02"/>
             )}
 
-            {/* Bank-scale ticks — painted on the ball itself, rotating with roll only. */}
             {showAttitude && (
                 <g transform={`rotate(${-roll} 50 50)`}>
                     {BANK_TICKS.flatMap((deg) =>
@@ -141,9 +122,8 @@ function AttitudeIndicator({heading, roll, pitch, unknown, attitudeUnknown, spee
                 </g>
             )}
 
-            {/* Heading ring — lives entirely in the annulus outside the horizon
-                ball, gated on heading alone since it comes from position, not
-                ATTITUDE, and can be live before `showAttitude` is. */}
+            {/* Gated on heading alone, which comes from position and can be live before
+                ATTITUDE. */}
             {!unknown && (
                 <g>
                     {HEADING_MAJOR_TICKS.map((deg) => {
@@ -174,17 +154,13 @@ function AttitudeIndicator({heading, roll, pitch, unknown, attitudeUnknown, spee
                             />
                         );
                     })}
-                    {/* Base sits flush against the horizon disc's own rim; the tip
-                        points outward toward the ring ticks. */}
                     <g transform={`rotate(${heading} 50 50)`}>
                         <polygon points="47.5,16 52.5,16 50,9" className="fill-text-secondary"/>
                     </g>
                 </g>
             )}
 
-            {/* Fixed aircraft reference — halo outline for contrast against sky
-                or ground, never rotates or shifts since it represents the
-                vehicle itself, not the world. */}
+            {/* Fixed: it represents the vehicle, not the world. */}
             {showAttitude && (
                 <g strokeLinecap="round">
                     <g className="stroke-background" strokeWidth={4}>
@@ -202,55 +178,31 @@ function AttitudeIndicator({heading, roll, pitch, unknown, attitudeUnknown, spee
             <circle cx={50} cy={50} r={BEZEL_R} fill="none" className="stroke-border-subtle" strokeWidth={1}/>
             <circle cx={50} cy={50} r={HORIZON_R} fill="none" className="stroke-border-subtle" strokeWidth={0.75}/>
 
-            {/* Corner labels — the square viewBox falls outside the circular
-                bezel at its own corners no matter what, so that space is
-                always free. GS and ALT live there permanently to label the
-                flanking tapes, which otherwise carry no unit of their own —
-                units are spelled out here too, same abbreviations used by
-                the badges elsewhere in the panel (m/s, m). */}
+            {/* The corners outside the round bezel are free, so they label the tapes. */}
             <text x={5} y={11} fontSize={4.5} className="fill-text-helper font-mono">GS {speedSuffix}</text>
             <text x={95} y={11} textAnchor="end" fontSize={4.5} className="fill-text-helper font-mono">ALT {altSuffix}</text>
         </svg>
     );
 }
 
-/** Natural pixel size of one tape and the horizon ball — not a rendering
- * constraint (both are plain SVGs that scale to whatever box they're given),
- * just the ratio `PFD_RATIO` below is computed from, and the coordinate
- * system the tape's own tick math runs in via its `viewBox`. */
+/** Natural sizes, for `PFD_RATIO` and the tapes' viewBox. */
 const TAPE_WIDTH = 56;
 const TAPE_HEIGHT = 288;
-/** Matches `ManualPanel`'s old fixed layout: ball (`TAPE_HEIGHT` square) +
- * two tapes + two `gap-3` (0.75rem = 12px) gaps between the three, all at
- * their natural size. `Pfd`'s own `FitBox` scales this whole ratio up or
- * down as one rigid unit — the ball is never tapes-width narrower or wider
- * relative to its own height than this. */
+/** Ball, two tapes and two 12px gaps. */
 const PFD_RATIO = (TAPE_WIDTH * 2 + TAPE_HEIGHT + 24) / TAPE_HEIGHT;
 
 interface TapeProps {
-    /** `null` when this specific reading hasn't arrived yet — rendered as a
-     * bare ruler with no pointer or ticks, same "don't fake precision"
-     * treatment as the horizon's own unknown state. */
+    /** `null` renders a bare ruler. */
     value: number | null;
     tickInterval: number;
     majorEvery: number;
     pxPerUnit: number;
     decimals: number;
-    /** Decimal places for tick labels specifically — defaults to 0 (whole
-     * numbers), since `majorEvery` is a whole number for every tape except
-     * the groundspeed one in km/min. */
     tickDecimals?: number;
     side: "left" | "right";
 }
 
-/**
- * A vertical scrolling ruler with a fixed pointer and plain-text readout at
- * center, instead of a boxed gauge — consistent with how the horizon itself
- * shows pitch: the number lives on the moving scale, not in separate chrome.
- * The tape moves past the fixed value rather than the other way round, which
- * is what makes trend (climbing/descending, speeding up/slowing down)
- * readable as motion instead of requiring a watched number to change.
- */
+/** The scale moves past a fixed value, so the trend reads as motion. */
 function Tape({value, tickInterval, majorEvery, pxPerUnit, decimals, tickDecimals = 0, side}: TapeProps) {
     const centerY = TAPE_HEIGHT / 2;
     const innerX = side === "left" ? TAPE_WIDTH : 0;
@@ -291,10 +243,7 @@ function Tape({value, tickInterval, majorEvery, pxPerUnit, decimals, tickDecimal
                             className="stroke-text-secondary"
                             strokeWidth={major ? 1.2 : 0.8}
                         />
-                        {/* Suppressed near the pointer regardless of which tick
-                            lands there — the readout at center already covers
-                            this spot, and real telemetry will drift the value
-                            across every possible tick position over time. */}
+                        {/* Hidden near the pointer, where the readout is. */}
                         {major && Math.abs(y - centerY) > 9 && (
                             <text
                                 x={innerX + dir * (len + 3)}
@@ -357,13 +306,6 @@ interface PfdProps {
     alt: number | null;
 }
 
-/**
- * Horizon ball flanked by a groundspeed tape and an altitude tape — one
- * rigid instrument, never stretched out of `PFD_RATIO`. `FitBox` handles
- * fitting that ratio into whatever `ManualPanel`'s grid gives this cell;
- * everything in here just fills `FitBox`'s own resolved box via `h-full`,
- * the same way it always has.
- */
 export default function Pfd({heading, roll, pitch, unknown, attitudeUnknown, groundspeed, alt}: PfdProps) {
     const {speedUnit, altitudeUnit} = useSettings();
     const speed = speedUnitDef(speedUnit);

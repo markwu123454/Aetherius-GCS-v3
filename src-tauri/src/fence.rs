@@ -18,22 +18,15 @@ pub enum FenceEvent {
     Item(MISSION_ITEM_INT_DATA),
 }
 
-/// Holds the sender side of the channel for exactly one in-flight fence
-/// transfer.  Its emptiness is the "only one transfer at a time" lock.
+/// Empty means no transfer is running; it doubles as the one-at-a-time lock.
 #[derive(Default)]
 pub struct FenceState {
     tx: Mutex<Option<mpsc::UnboundedSender<FenceEvent>>>,
 }
 
-/// Tries to forward an event to an in-flight fence transfer.  Returns `true`
-/// if a transfer was active and consumed the event, `false` if nobody was
-/// waiting — the caller should then fall back to the mission handler.
-///
-/// This is the correct routing strategy: incoming MISSION_* messages from the
-/// vehicle often arrive over MAVLink 1, where extension fields (including
-/// `mission_type`) aren't present and default to 0 (MISSION).  Routing by
-/// which channel is actively waiting is more reliable than routing by the
-/// field that may not be set.
+/// Returns `false` if no fence transfer is active, so the caller should try the mission
+/// handler. Routes by who's waiting because MAVLink 1 messages lack `mission_type` and default
+/// to MISSION.
 fn try_forward(app: &AppHandle, event: FenceEvent) -> bool {
     let state = app.state::<FenceState>();
     let guard = state.tx.lock().unwrap_or_else(|e| e.into_inner());
@@ -53,8 +46,7 @@ pub fn try_on_mission_request_int(app: &AppHandle, data: &MISSION_REQUEST_INT_DA
     try_forward(app, FenceEvent::Requested(data.seq))
 }
 
-// ArduPilot's exact variant can depend on firmware version — this legacy
-// message is handled defensively alongside MISSION_REQUEST_INT.
+// Some firmware versions send this instead of MISSION_REQUEST_INT.
 #[allow(deprecated)]
 pub fn try_on_mission_request(app: &AppHandle, data: &MISSION_REQUEST_DATA) -> bool {
     try_forward(app, FenceEvent::Requested(data.seq))
@@ -98,15 +90,8 @@ impl Drop for ClearOnDrop {
     }
 }
 
-/// Uploads one or more inclusion polygons and/or inclusion circles using the
-/// MAVLink MISSION protocol with `mission_type = MAV_MISSION_TYPE_FENCE`.
-///
-/// Each polygon becomes a consecutive run of
-/// `MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION` items.  `param1` on each item
-/// is the total vertex count for that polygon, which is how the receiver
-/// knows where one polygon ends and the next begins. Each circle becomes a
-/// single `MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION` item with `param1` set to its
-/// radius in meters.
+/// Polygon vertices are consecutive items whose `param1` is that polygon's vertex count; a
+/// circle is one item whose `param1` is its radius in meters.
 #[tauri::command]
 pub async fn upload_fence(
     app: AppHandle,
@@ -127,10 +112,7 @@ pub async fn upload_fence(
         }
     }
 
-    // Build a flat (command, param1, lat, lon) list: all polygon vertices in
-    // order, followed by all circles. `command` picks the item type on the
-    // wire; `param1` is the vertex-count-for-this-polygon or the
-    // radius-for-this-circle depending on it.
+    // (command, param1, lat, lon); see above for `param1`.
     let mut items: Vec<(MavCmd, f32, f64, f64)> = polygons
         .iter()
         .flat_map(|polygon| {
@@ -214,10 +196,6 @@ pub async fn upload_fence(
     }
 }
 
-/// Downloads the geofence stored on the vehicle and reconstructs the set of
-/// inclusion polygons from the flat item list.  Each polygon vertex carries
-/// `param1 = total vertices in this polygon`, which is the boundary marker
-/// that lets us split the flat list back into individual polygons.
 #[tauri::command]
 pub async fn download_fence(app: AppHandle) -> Result<DownloadedFence, String> {
     let link = app.state::<LinkState>();
@@ -307,11 +285,7 @@ pub async fn download_fence(app: AppHandle) -> Result<DownloadedFence, String> {
         opaque_id: 0,
     }));
 
-    // Reconstruct polygons and circles from the flat item list. Each
-    // POLYGON_VERTEX_INCLUSION item carries param1 = total vertex count for
-    // its polygon, so we accumulate until we've consumed that many vertices,
-    // then start a new polygon. Each CIRCLE_INCLUSION item is self-contained
-    // (center + radius), so it becomes a circle on its own.
+    // `param1` is the polygon's vertex count, which marks where one ends and the next begins.
     let mut polygons: Vec<FencePolygon> = Vec::new();
     let mut current: Vec<FencePoint> = Vec::new();
     let mut remaining: u16 = 0;

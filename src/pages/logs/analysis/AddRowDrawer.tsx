@@ -10,16 +10,8 @@ interface AddRowDrawerProps {
 }
 
 /**
- * Lists every message type/field `open_log` found in the log, searchable,
- * to add as a timeline row. A drawer rather than a permanently-docked rail
- * — the row stack wants the horizontal width for the time axis, and this
- * is an occasional action, not something that needs to stay visible.
- *
- * No field-type filtering: `open_log`'s summary doesn't carry per-field
- * type codes, so a text field can be added as a row same as a numeric one
- * — it just draws nothing (`getLogSeries` decodes it to `NaN`), which is a
- * quiet dead end rather than a crash. Worth tightening once the summary
- * carries field types.
+ * `open_log`'s summary has no field types, so text fields are offered too; as rows they draw
+ * nothing.
  */
 export default function AddRowDrawer({messageTypes, addedIds, onAdd, onClose}: AddRowDrawerProps) {
     const [search, setSearch] = useState("");

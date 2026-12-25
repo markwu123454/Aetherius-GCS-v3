@@ -1,8 +1,5 @@
-//! Turns a parsed dataflash log (see `parser.rs`) into what the Log
-//! Analysis page actually asks for: a summary of what's in the file, and
-//! on-demand numeric/text extraction for whichever rows the user has added
-//! to the timeline. Parsing the whole file only happens once per path, in
-//! `open_log` — everything after that reuses the cached offset index.
+//! Serves the Log Analysis page: a summary of the log and on-demand field extraction. Each file
+//! is parsed once, in `open_log`.
 
 use std::{
     collections::HashMap,
@@ -17,10 +14,7 @@ use super::parser::{self, FieldValue, ParsedLog};
 
 #[derive(Default)]
 pub struct AnalysisState {
-    /// One parsed index per log path opened this session. Never evicted —
-    /// a session realistically opens a handful of logs, not enough for the
-    /// cached offset indexes (a handful of `u64`s per record, not the raw
-    /// bytes) to matter memory-wise.
+    /// Never evicted: a session opens few logs, and only offsets are kept.
     cache: Mutex<HashMap<PathBuf, Arc<ParsedLog>>>,
 }
 
@@ -51,10 +45,6 @@ pub struct LogSummary {
     pub end_us: u64,
 }
 
-/// Parses the whole log at `path` once (cached by path for the rest of the
-/// session — see `AnalysisState`) and returns what the row-add drawer and
-/// timeline overview need: every message type present, its field names,
-/// how many records it has, and the log's overall time bounds.
 #[tauri::command]
 pub fn open_log(app: AppHandle, path: String) -> Result<LogSummary, String> {
     let parsed = parsed_log(&app, &path)?;
@@ -78,13 +68,8 @@ pub struct SeriesResponse {
     pub series: HashMap<String, Vec<f64>>,
 }
 
-/// Extracts one or more numeric fields of `message_type` over
-/// `[start_us, end_us]` (unbounded on whichever side is omitted),
-/// decimated by simple stride to at most `max_points` samples if given —
-/// every Nth record kept, not a real min/max or LTTB reduction. Good
-/// enough to keep a zoomed-out row readable without shipping every raw
-/// sample over IPC; re-request with a narrower range as the timeline zooms
-/// in for finer detail, same as `max_points` being the row's pixel width.
+/// `max_points` keeps every Nth record, not a min/max or LTTB reduction; re-request a narrower
+/// range for detail.
 #[tauri::command]
 pub fn get_log_series(
     app: AppHandle,
@@ -130,7 +115,6 @@ pub fn get_log_series(
     Ok(SeriesResponse { time_us, series })
 }
 
-/// Thins `time_us` and every series to at most `max` samples by stride.
 fn decimate(time_us: &mut Vec<u64>, series: &mut HashMap<String, Vec<f64>>, max: usize) {
     let len = time_us.len();
     if max == 0 || len <= max {
@@ -150,10 +134,7 @@ pub struct TextEvent {
     pub text: String,
 }
 
-/// Extracts one field of `message_type` as a time-ordered list of text —
-/// every occurrence, never decimated, since these are sparse discrete
-/// events (the console row's `MSG.Message`, mode names, arm-check
-/// failures) rather than a dense line a chart needs thinning to render.
+/// Never decimated: these are sparse events, e.g. `MSG.Message`.
 #[tauri::command]
 pub fn get_log_text_events(app: AppHandle, path: String, message_type: String, field: String) -> Result<Vec<TextEvent>, String> {
     let parsed = parsed_log(&app, &path)?;
@@ -184,46 +165,35 @@ pub struct AnalysisRowState {
     pub message_type: String,
     pub field: String,
     pub visible: bool,
-    /// Row height in pixels, from the row's own resize handle. `None`
-    /// keeps whatever default the frontend uses for a row that's never
-    /// been resized.
+    /// Pixels; `None` uses the frontend's default.
     pub height: Option<f64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisFileState {
-    /// Order in the array is display order — no separate `position` field
-    /// needed, reordering just means writing a differently-ordered array.
+    /// In display order.
     pub rows: Vec<AnalysisRowState>,
     pub start_us: Option<u64>,
     pub end_us: Option<u64>,
 }
 
-/// The sidecar path for a log at `path` — `00000021.bin` alongside
-/// `00000021.bin.analysis.json`, so the two stay associated just by sitting
-/// next to each other rather than needing a separate index to relate them.
-/// The whole file name is kept rather than the extension swapped because the
-/// Logs page's Open… takes a log from anywhere on disk, where a `flight.json`
-/// beside `flight.bin` may well be someone else's file.
+/// `00000021.bin.analysis.json`. Keeps the whole file name because Open… takes logs from
+/// anywhere, where a `flight.json` may be someone else's.
 fn sidecar_path(path: &str) -> PathBuf {
     let mut name = PathBuf::from(path).into_os_string();
     name.push(".analysis.json");
     PathBuf::from(name)
 }
 
-/// Where `sidecar_path` used to point — `00000021.json`. Still read so state
-/// saved before the rename isn't lost; never written.
+/// `00000021.json`, from before the rename; read but never written.
 fn legacy_sidecar_path(path: &str) -> PathBuf {
     let mut p = PathBuf::from(path);
     p.set_extension("json");
     p
 }
 
-/// Reads the saved analysis state for the log at `path` — which rows were
-/// on the timeline, their order/visibility/height, and the last-viewed
-/// time window. `None` if nothing's been saved for it yet (a log opened
-/// for the first time), not an error.
+/// `None` if nothing's been saved yet.
 #[tauri::command]
 pub fn load_analysis_state(path: String) -> Result<Option<AnalysisFileState>, String> {
     let sidecar = sidecar_path(&path);
@@ -231,8 +201,7 @@ pub fn load_analysis_state(path: String) -> Result<Option<AnalysisFileState>, St
         let content = std::fs::read_to_string(&sidecar).map_err(|e| e.to_string())?;
         return serde_json::from_str(&content).map(Some).map_err(|e| e.to_string());
     }
-    // A legacy-named file that doesn't parse is someone else's JSON, not
-    // broken state of ours — treated as nothing saved.
+    // A legacy-named file that doesn't parse is someone else's JSON.
     let legacy = legacy_sidecar_path(&path);
     Ok(std::fs::read_to_string(&legacy).ok().and_then(|content| serde_json::from_str(&content).ok()))
 }

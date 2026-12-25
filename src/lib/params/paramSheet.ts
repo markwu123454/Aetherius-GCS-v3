@@ -2,11 +2,7 @@ export type VehicleFirmware = "ArduCopter" | "ArduPlane";
 
 export const VEHICLE_FIRMWARES: VehicleFirmware[] = ["ArduCopter", "ArduPlane"];
 
-/**
- * Sentinel group key meaning "every group" — never a real one, since
- * ArduPilot's own `<parameters name="...">` blocks are always identifier-like
- * prefixes such as `COMPASS_` or the bare vehicle name.
- */
+/** Means "every group"; never a real key. */
 export const ALL_GROUPS_KEY = "*";
 
 export interface ParamOption {
@@ -14,11 +10,7 @@ export interface ParamOption {
     label: string;
 }
 
-/**
- * One documented parameter, as published in ArduPilot's own `apm.pdef.xml`.
- * This is reference metadata only — `range`/`values`/etc. describe what the
- * firmware accepts, not what a connected vehicle currently has set.
- */
+/** From ArduPilot's `apm.pdef.xml`: what the firmware accepts, not what the vehicle has set. */
 export interface ParamDef {
     name: string;
     humanName: string;
@@ -28,9 +20,9 @@ export interface ParamDef {
     unitText?: string;
     range?: [number, number];
     increment?: number;
-    /** Named meanings for specific values, e.g. `RTL_ALT_TYPE`'s 0/1. */
+    /** Named values, e.g. `RTL_ALT_TYPE`'s 0/1. */
     values?: ParamOption[];
-    /** Named meanings for individual bits, e.g. `SUPER_SIMPLE`'s switch mask. */
+    /** Named bits, e.g. `SUPER_SIMPLE`'s switch mask. */
     bitmask?: ParamOption[];
     readOnly?: boolean;
     rebootRequired?: boolean;
@@ -38,11 +30,7 @@ export interface ParamDef {
     calibration?: boolean;
 }
 
-/**
- * One `<parameters name="...">` block from the pdef file — ArduPilot's own
- * subsystem grouping (`COMPASS_`, `RC1_`, the vehicle's own top-level block),
- * not a taxonomy invented on this side.
- */
+/** ArduPilot's own grouping: one `<parameters name="...">` block. */
 export interface ParamGroup {
     key: string;
     params: ParamDef[];
@@ -55,18 +43,14 @@ export interface ParamSheet {
     groups: ParamGroup[];
 }
 
-/** `"COMPASS_"` reads better in a nav list as `"COMPASS"`. */
+/** `"COMPASS_"` → `"COMPASS"` */
 export function groupLabel(key: string): string {
     return key.endsWith("_") ? key.slice(0, -1) : key;
 }
 
 const cache = new Map<VehicleFirmware, Promise<ParamSheet>>();
 
-/**
- * Fetched from `public/params/`, not bundled — each sheet is ~2MB of mostly
- * English description text, not worth shipping in the main JS chunk when most
- * sessions never open this page.
- */
+/** Fetched rather than bundled, since each sheet is ~2MB. */
 export function loadParamSheet(vehicle: VehicleFirmware): Promise<ParamSheet> {
     let pending = cache.get(vehicle);
     if (!pending) {
@@ -92,11 +76,7 @@ interface SearchIndexEntry {
     humanNameLower: string;
 }
 
-/** One flat, lowercased entry per parameter, built once per sheet and kept
- * for the sheet's lifetime — a ~5000-parameter sheet otherwise re-runs
- * `toLowerCase()` on every name and human name on every single keystroke in
- * the search box, which is most of where that lag actually comes from
- * (`.includes()` on an already-lowercased string is cheap by comparison). */
+/** Lowercasing ~5000 parameters on every keystroke made search lag. */
 const searchIndexCache = new WeakMap<ParamSheet, SearchIndexEntry[]>();
 
 function getSearchIndex(sheet: ParamSheet): SearchIndexEntry[] {
@@ -117,7 +97,6 @@ function getSearchIndex(sheet: ParamSheet): SearchIndexEntry[] {
     return index;
 }
 
-/** Substring match against both the code name and the human-readable name. */
 export function searchParams(sheet: ParamSheet, query: string): ParamMatch[] {
     const q = query.trim().toLowerCase();
     if (!q) {

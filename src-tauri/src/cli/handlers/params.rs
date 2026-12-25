@@ -1,5 +1,3 @@
-//! `params get / describe / set / diff / apply / save / refresh`.
-
 use std::time::{Duration, Instant};
 
 use aetherius_cli::catalog::Category;
@@ -23,7 +21,7 @@ impl Live {
     }
 }
 
-/// The cached values, waiting for a fetch still in progress to finish.
+/// Waits for a fetch in progress to finish.
 async fn live(ctx: &Ctx) -> CliResult<Vec<Live>> {
     let started = Instant::now();
     let mut last_report = Instant::now();
@@ -54,8 +52,7 @@ fn is_pattern(text: &str) -> bool {
     text.contains('*') || text.contains('?')
 }
 
-/// The live values named or matched by `selectors`, in name order, and the
-/// names the vehicle doesn't have. Fails only if nothing was found and a name
+/// Matches in name order, plus the names not found. Fails only if nothing matched and a name
 /// was missing.
 fn select<'a>(all: &'a [Live], selectors: &[String]) -> CliResult<(Vec<&'a Live>, Vec<String>)> {
     let mut picked: Vec<&Live> = Vec::new();
@@ -138,8 +135,7 @@ struct Change {
     doc: Option<ParamDoc>,
 }
 
-/// Checks one requested value against the vehicle's type for it and the
-/// documentation. Returns `None` if it equals the current value.
+/// `None` if it equals the current value.
 fn check_value(live: &Live, value: f64, doc: Option<&ParamDoc>, allow_out_of_range: bool) -> CliResult<Option<Change>> {
     let name = &live.name;
     if !value.is_finite() {
@@ -198,7 +194,6 @@ fn approval(changes: &[Change]) -> Value {
     })
 }
 
-/// Shared by `set` and `apply`: asks, writes, confirms.
 async fn write_changes(ctx: &Ctx, changes: Vec<Change>, unchanged: Vec<String>, skipped: Vec<String>) -> CliResult {
     let dry_run = ctx.flag("dryRun");
     let force_ask = changes.iter().any(|c| c.out_of_range);

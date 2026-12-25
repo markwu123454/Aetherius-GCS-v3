@@ -4,19 +4,14 @@ import {loadAirspaceClass, loadAirspaceManifest, type AirspaceGeometry} from "./
 import {logConsole} from "@/lib/console/consoleStore.ts";
 import type {SettingsApi} from "@/lib/settings/useSettings.ts";
 
-/** NASR is published on the 28-day AIRAC cycle. Past one full cycle the data on
- * screen has been superseded, and nothing else in the app would ever say so. */
+/** NASR follows the 28-day AIRAC cycle; older data has been superseded. */
 const CYCLE_DAYS = 28;
 
 export interface AirspaceState {
-    /** Per-class presentation, straight from preferences. */
     classes: Record<AirspaceClass, AirspaceClassSettings>;
-    /** Expanded geometry, by class. Populated lazily and then kept: expanding
-     * Class E's arcs is seconds of work, and toggling it off and back on should
-     * not repeat that. */
+    /** Kept once expanded, because Class E takes seconds. */
     loaded: ReadonlyMap<AirspaceClass, AirspaceGeometry>;
-    /** Classes whose file is absent — Class E on a fresh clone. Surfaced so the
-     * UI can say so rather than offering a control that does nothing. */
+    /** Classes whose file is missing, e.g. Class E on a fresh clone. */
     unavailable: ReadonlySet<AirspaceClass>;
     pending: ReadonlySet<AirspaceClass>;
     setClass: (id: AirspaceClass, patch: Partial<AirspaceClassSettings>) => void;
@@ -24,11 +19,8 @@ export interface AirspaceState {
 }
 
 /**
- * Owns the airspace geometry and reads its presentation from preferences.
- *
- * Visibility lives in `settings`, not here, so the Settings page and the View
- * menu are the same switch rather than two that can disagree. What this hook
- * keeps is the loaded geometry, which is cache, not preference.
+ * Visibility lives in `settings`, so the Settings page and View menu share one switch; this
+ * only holds the loaded geometry.
  */
 export function useAirspace(settings: SettingsApi): AirspaceState {
     const [loaded, setLoaded] = useState<ReadonlyMap<AirspaceClass, AirspaceGeometry>>(new Map());
@@ -37,16 +29,9 @@ export function useAirspace(settings: SettingsApi): AirspaceState {
 
     const classes = settings.airspace;
 
-    // Holds the in-flight request per class, so toggling off and straight back
-    // on does not start a second fetch.
-    //
-    // Deliberately no `cancelled` flag gating the handlers below. Under
-    // StrictMode the effect runs, is cleaned up, and runs again: a cancelled
-    // flag would strand the first run's handlers, while the second run would
-    // find the class already in this map and return early — leaving it stuck on
-    // "loading…" forever with its data sitting in a resolved promise nobody
-    // reads. Settling unconditionally is simpler and correct; a late update
-    // after unmount is a no-op in React 18+.
+    // In-flight requests, so toggling doesn't fetch twice. No `cancelled` flag: under
+    // StrictMode's double effect it would strand the first run while the second returns early,
+    // stuck on "loading…".
     const inFlight = useRef(new Map<AirspaceClass, Promise<unknown>>());
 
     useEffect(() => {
@@ -79,9 +64,7 @@ export function useAirspace(settings: SettingsApi): AirspaceState {
         }
     }, [classes]);
 
-    // Reported once at startup. Which cycle is on screen is exactly the kind of
-    // thing that is invisible until it matters, and by then you are standing in
-    // a field looking at boundaries that moved two cycles ago.
+    // Outdated boundaries are otherwise invisible, so report the cycle at startup.
     useEffect(() => {
         loadAirspaceManifest()
             .then((manifest) => {

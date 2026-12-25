@@ -28,13 +28,8 @@ function findParam(groups: {params: ParamDef[]}[], name: string): ParamDef | nul
 }
 
 /**
- * Which `SERVOx_FUNCTION` values mean "this channel drives motor N" — read
- * off the connected firmware's own `SERVO1_FUNCTION` option list (every
- * servo function param shares the same enum) rather than a hardcoded value
- * table, since `MotorN`'s underlying int isn't contiguous across the whole
- * range ArduPilot supports. `motor` is AP_Motors' own numbering — the same
- * number a frame diagram or `MotorN` label uses, not the servo channel it
- * happens to be wired to.
+ * Read from the param sheet because `MotorN`'s values aren't contiguous. `motor` is AP_Motors'
+ * numbering, not the servo channel.
  */
 function motorFunctionValues(functionParam: ParamDef | null): Map<number, number> {
     const map = new Map<number, number>();
@@ -47,10 +42,10 @@ function motorFunctionValues(functionParam: ParamDef | null): Map<number, number
     return map;
 }
 
-/** Scans every `SERVOx_FUNCTION` the vehicle has actually reported for one
- * assigned to a `MotorN` function, and returns the motors found, sorted by
- * AP_Motors' motor number — i.e. exactly the motors Frame Setup wired up,
- * not a class-implied count that could be wrong for a scripted mixer. */
+/**
+ * From live `SERVOx_FUNCTION` rather than the frame class's motor count, which could be wrong
+ * for a scripted mixer. Sorted by motor number.
+ */
 function discoverMotors(live: Map<string, LiveParamEntry>, functionValues: Map<number, number>): DiscoveredMotor[] {
     if (functionValues.size === 0) {
         return [];
@@ -100,21 +95,8 @@ function MotorRow({motor, disabled, throttlePercent, timeoutSecs, status, onTest
 }
 
 /**
- * Spins one motor at a time via `MAV_CMD_DO_MOTOR_TEST` — for confirming
- * each output is wired to the motor Frame Setup thinks it is (and spinning
- * the direction ArduPilot expects) before ever arming for real flight.
- * Motors are discovered from live `SERVOx_FUNCTION` assignments rather than
- * `FRAME_CLASS`'s nominal count, so the numbering here always matches
- * whatever the vehicle actually has wired, including a scripted mixer with a
- * non-standard layout.
- *
- * Gated behind two independent things, neither of which the other
- * substitutes for: disarmed (checked continuously against live telemetry —
- * arming mid-session re-locks the panel immediately), and a one-time-per-visit
- * "propellers are off" acknowledgment (deliberately not persisted past a
- * remount, the same reasoning `ParamValueInput` never remembers a prior
- * confirmation — a new visit to this page is exactly when re-confirming
- * matters most).
+ * Needs the vehicle disarmed (checked continuously) and a "propellers are off" confirmation,
+ * deliberately asked again on every visit.
  */
 export default function MotorTestPanel({live, firmware, armed}: MotorTestPanelProps) {
     const sheetState = useParamSheet(firmware);
@@ -146,21 +128,15 @@ export default function MotorTestPanel({live, firmware, armed}: MotorTestPanelPr
         setStatus(motor, {state: "testing"});
         try {
             await sendVehicleCommand({type: "motorTest", motor, throttlePercent: percent, timeoutSecs: seconds});
-            // The vehicle stops the motor on its own once `seconds` elapses —
-            // this just clears the row back to idle so "Test" is clickable
-            // again, not a separate stop command.
+            // The vehicle stops the motor itself; this only resets the row.
             window.setTimeout(() => setStatus(motor, {state: "idle"}), seconds * 1000);
         } catch (error) {
             setStatus(motor, {state: "error", message: error instanceof Error ? error.message : String(error)});
         }
     };
 
-    // Fire-and-forget, not `runTest` looped over every motor: the backend's
-    // ack-tracking only holds one pending sender per *command type*, so
-    // several concurrently in-flight `motorTest` calls (one per motor) would
-    // clobber each other's slot and fail instantly with a misleading
-    // timeout — see `stop_all_motor_tests`'s doc on the Rust side. An
-    // emergency stop shouldn't wait on an ack anyway.
+    // Not `runTest` per motor: concurrent acked tests clobber each other (see
+    // `stop_all_motor_tests` in Rust).
     const handleStopAll = async () => {
         setStopping(true);
         setStopError(null);

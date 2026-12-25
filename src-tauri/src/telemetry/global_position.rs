@@ -2,7 +2,7 @@ use mavlink::dialects::ardupilotmega::GLOBAL_POSITION_INT_DATA;
 
 use super::VehicleSnapshot;
 
-/// HDG_UNKNOWN. Everything else is centidegrees.
+/// HDG_UNKNOWN; anything else is centidegrees.
 const HEADING_UNKNOWN: u16 = 65_535;
 
 pub fn apply(snapshot: &mut VehicleSnapshot, data: &GLOBAL_POSITION_INT_DATA) {

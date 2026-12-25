@@ -7,7 +7,7 @@ function degrees(value: number | null | undefined): string {
     return value == null ? "—" : `${Math.round(value)}°`;
 }
 
-/** Zero-padded to three digits, the way a compass heading is read out. */
+/** Zero-padded to three digits, like a compass heading. */
 function heading(value: number | null | undefined): string {
     if (value == null) {
         return "—";
@@ -17,23 +17,14 @@ function heading(value: number | null | undefined): string {
 }
 
 /**
- * The numbers behind the two instruments either side of it — attitude,
- * heading, throttle output, altitude and climb — for when the exact value
- * matters more than the picture. Cell widths never follow their values, so a
- * sign appearing or a digit more doesn't shuffle the grid while flying.
- *
- * `horizontal` is the panel's own orientation. Side by side in a bottom dock
- * puts this in a tall, narrow slot: two fixed-width columns, left out entirely
- * (against `ManualPanel`'s `@container`) when the dock is too narrow to fit
- * them beside both instruments rather than squeezing those down to nothing —
- * they're what the panel is for. Stacked in a side dock it's a wide, short
- * slot: three columns sharing the dock's width.
+ * Cell widths never follow their values, so the grid doesn't shuffle in flight. Hidden in a
+ * bottom dock too narrow to fit it beside both instruments.
  */
 export default function ManualReadout({vehicle, unknown, stale, horizontal}: {
     vehicle: VehicleState;
-    /** Nothing reported yet — every value reads as "—". */
+    /** Every value reads as "—". */
     unknown: boolean;
-    /** The link has gone quiet — values are kept but dimmed. */
+    /** Values are kept but dimmed. */
     stale: boolean;
     horizontal: boolean;
 }) {

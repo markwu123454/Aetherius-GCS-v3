@@ -9,10 +9,6 @@ use mavlink::dialects::ardupilotmega::{
 use crate::commands::{self, CommandError};
 use crate::link::LinkState;
 
-/// One MAVLink `COMMAND_LONG` action, as ordered from the UI. Each variant
-/// carries exactly the parameters that command needs — nothing here knows
-/// about MAVLink's flat `param1..param7` layout, `to_mav_command` is the
-/// only place that translation happens.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum VehicleCommand {
@@ -37,18 +33,12 @@ pub enum VehicleCommand {
     StartCompassCalibration,
     CancelCompassCalibration,
     StopCompassFieldStream,
-    // The enum-level `rename_all` above only renames variant tags, not a
-    // struct variant's own fields (every other struct variant here happens
-    // to use single-word field names, so this never came up before) — needs
-    // its own `rename_all` to accept the frontend's camelCase
-    // `throttlePercent`/`timeoutSecs` keys.
+    // The enum-level `rename_all` doesn't rename a struct variant's fields.
     #[serde(rename_all = "camelCase")]
     MotorTest { motor: u8, throttle_percent: f32, timeout_secs: f32 },
 }
 
-/// Translate an app-level command into the `MavCmd` and seven-float param
-/// block `COMMAND_LONG` actually carries. Unused params are left at 0.0,
-/// which is `COMMAND_LONG`'s documented meaning for "empty".
+/// Unused params are 0.0, `COMMAND_LONG`'s "empty".
 fn to_mav_command(command: &VehicleCommand) -> (MavCmd, [f32; 7]) {
     match command {
         VehicleCommand::Arm => (
@@ -100,19 +90,13 @@ fn to_mav_command(command: &VehicleCommand) -> (MavCmd, [f32; 7]) {
             [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ),
         VehicleCommand::RebootToBootloader => (
-            // param1 = 3: ArduPilot's own documented meaning is "reboot and
-            // hold in the bootloader" rather than booting back into flight
-            // firmware — sent before the firmware-flashing flow drops the
-            // MAVLink link and starts talking the raw bootloader protocol on
-            // the same serial port.
+            // param1 = 3: reboot and hold in the bootloader.
             MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
             [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ),
         VehicleCommand::StartRadioCalibration => (
-            // ArduPilot switches to streaming raw, unscaled RC input while
-            // this is active — the whole reason it's safe to drive sticks to
-            // their extremes without those extremes doing anything to the
-            // vehicle. param4 = 1 is what QGroundControl itself sends here.
+            // ArduPilot streams raw RC input while this is active, so stick extremes don't
+            // affect the vehicle. param4 = 1 matches QGroundControl.
             MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
             [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
         ),
@@ -121,21 +105,15 @@ fn to_mav_command(command: &VehicleCommand) -> (MavCmd, [f32; 7]) {
             [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ),
         VehicleCommand::StartAccelCalibration => (
-            // Same shape as `Vehicle::startCalibration` for the 6-position
-            // accel cal in QGroundControl: param5 = 1. No ack is required
-            // for the calibration to actually proceed — the vehicle drives
-            // the rest of the sequence itself by pushing
-            // MAV_CMD_ACCELCAL_VEHICLE_POS back to us (see dispatch.rs).
+            // param5 = 1: 6-position accel cal. The vehicle then drives it by pushing
+            // MAV_CMD_ACCELCAL_VEHICLE_POS (see dispatch.rs).
             MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
             [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         ),
         VehicleCommand::ConfirmAccelPosition { position } => (
-            // Confirms whichever position the vehicle is currently waiting
-            // on. ArduPilot checks param1 against its own current step
-            // (AP_AccelCal::gcs_vehicle_position) before advancing — this is
-            // the real command, not QGroundControl's legacy trick of sending
-            // back an unrelated COMMAND_ACK (ArduPilot's own source calls
-            // that out as unchecked and asks GCSs to move off it).
+            // ArduPilot checks param1 against its current step. QGroundControl's trick of
+            // sending an unrelated COMMAND_ACK is unchecked and discouraged in ArduPilot's
+            // source.
             MavCmd::MAV_CMD_ACCELCAL_VEHICLE_POS,
             [*position, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ),
@@ -144,25 +122,20 @@ fn to_mav_command(command: &VehicleCommand) -> (MavCmd, [f32; 7]) {
             [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ),
         VehicleCommand::StartGyroCalibration => (
-            // ArduPilot's whole gyro-cal flow: sample bias at rest and store
-            // INS_GYROFFS_*. No position sequence like accel — one command, held
-            // open for the few seconds it takes to sample.
+            // Samples bias at rest and stores INS_GYROFFS_*. One command, held open while it
+            // samples.
             MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
             [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ),
         VehicleCommand::StartLevelCalibration => (
-            // param5 = 2: ArduPilot's `AP_InertialSensor::calibrate_trim` —
-            // runs a full gyro calibration first, then averages the accel
-            // for 400 ms and saves the tilt as AHRS_TRIM_X/Y (rejected above
-            // 10°). Same param block QGroundControl and Mission Planner send.
+            // param5 = 2: a gyro calibration, then the averaged tilt is saved as AHRS_TRIM_X/Y
+            // (rejected above 10°).
             MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
             [0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0],
         ),
         VehicleCommand::StartCompassCalibration => (
-            // mask=0 (all fitted compasses), retry=1, autosave=1 (skip the
-            // separate MAV_CMD_DO_ACCEPT_MAG_CAL step), delay=0, autoreboot=0 —
-            // the frontend prompts for its own reboot instead of ArduPilot
-            // forcing one immediately.
+            // mask=0 (all compasses), retry=1, autosave=1 (no MAV_CMD_DO_ACCEPT_MAG_CAL
+            // needed), delay=0, autoreboot=0 (the frontend prompts instead).
             MavCmd::MAV_CMD_DO_START_MAG_CAL,
             [0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         ),
@@ -171,21 +144,15 @@ fn to_mav_command(command: &VehicleCommand) -> (MavCmd, [f32; 7]) {
             [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ),
         VehicleCommand::StopCompassFieldStream => (
-            // Puts RAW_IMU (27) back after `StartCompassCalibration` sped it
-            // up for the field arrow. Interval 0 is MAVLink's "this port's
-            // default rate", not "off" — whatever SRx_RAW_SENS asked for
-            // before keeps flowing.
+            // Restores RAW_IMU (27) after `StartCompassCalibration` sped it up. Interval 0 is
+            // the port's default rate, not "off".
             MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL,
             [27.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ),
         VehicleCommand::MotorTest { motor, throttle_percent, timeout_secs } => (
-            // param5 (motor count) = 0 — a single motor, not the "run
-            // motor..motor+N in sequence" mode DO_MOTOR_TEST also supports.
-            // param6 (test order) = default: AP_Motors' own vehicle-specific
-            // numbering, the same numbering the frame diagrams and
-            // `SERVOx_FUNCTION`'s `MotorN` label use — not "board output
-            // order", which would make the number on this button not match
-            // the motor it actually spins.
+            // param5 = 0: a single motor. param6 = default: AP_Motors' numbering, matching the
+            // frame diagrams and `SERVOx_FUNCTION`; "board output order" would spin a different
+            // motor than labelled.
             MavCmd::MAV_CMD_DO_MOTOR_TEST,
             [
                 *motor as f32,
@@ -208,10 +175,6 @@ fn describe(error: CommandError) -> String {
     }
 }
 
-/// The one Tauri entrypoint for every vehicle action. `lib.rs` registers this
-/// function alone — adding a new action later means a new `VehicleCommand`
-/// variant and a new arm in `to_mav_command`, not a new `invoke_handler`
-/// entry.
 #[tauri::command]
 pub async fn send_vehicle_command(app: AppHandle, command: VehicleCommand) -> Result<(), String> {
     let target = app
@@ -225,11 +188,8 @@ pub async fn send_vehicle_command(app: AppHandle, command: VehicleCommand) -> Re
 
     match commands::send_sync(&app, mav_cmd, params, target, timeout_for(&command)).await {
         Ok(MavResult::MAV_RESULT_ACCEPTED) => {
-            // ArduPilot 4.x does not push MAG_CAL_PROGRESS or MAG_CAL_REPORT
-            // automatically — request both so the frontend receives coverage
-            // updates (191) and detects completion (192). RAW_IMU (27) at
-            // 10 Hz carries the live field for the coverage arrow; the
-            // frontend sends `StopCompassFieldStream` once calibration ends.
+            // ArduPilot 4.x doesn't push MAG_CAL_PROGRESS (191) or MAG_CAL_REPORT (192)
+            // unasked. RAW_IMU (27) feeds the coverage arrow.
             if matches!(command, VehicleCommand::StartCompassCalibration) {
                 let _ = commands::send_async(
                     &app,
@@ -257,15 +217,9 @@ pub async fn send_vehicle_command(app: AppHandle, command: VehicleCommand) -> Re
     }
 }
 
-/// How long to wait for a command's terminal `COMMAND_ACK`. Most commands
-/// resolve in well under a second; gyro and level calibration are the
-/// exception — ArduPilot holds the command until its gyro bias sampling
-/// converges, which takes longer the less still the vehicle is.
 fn timeout_for(command: &VehicleCommand) -> std::time::Duration {
     match command {
-        // Both block ArduPilot's main loop until the gyros settle — its own
-        // handler declares up to 30 s (`EXPECT_DELAY_MS(30000)`) — and only
-        // then send their single ACCEPTED/FAILED ack.
+        // Acked only once the gyros settle; ArduPilot allows up to 30 s.
         VehicleCommand::StartGyroCalibration | VehicleCommand::StartLevelCalibration => {
             std::time::Duration::from_secs(35)
         }
@@ -273,21 +227,11 @@ fn timeout_for(command: &VehicleCommand) -> std::time::Duration {
     }
 }
 
-/// Fire-and-forget `RC_CHANNELS_OVERRIDE` — the keyboard-stick joystick's one
-/// path to the vehicle. It does NOT go through `commands::send_sync`/
-/// `send_async`: those exist to send a `COMMAND_LONG` and wait for its
-/// `COMMAND_ACK`, but `RC_CHANNELS_OVERRIDE` has no ack at all — MAVLink
-/// gives no way to confirm one arrived. The frontend's own sense of whether
-/// this is working comes from watching `RC_CHANNELS` telemetry echo the
-/// override back, not from this call succeeding.
+/// Not sent via `commands::send_*`, because this message has no ack; the frontend watches
+/// `RC_CHANNELS` echo the override instead.
 ///
-/// `channels` is always exactly 8 entries, one per RC channel 1-8 in order.
-/// `65535` (`u16::MAX`) leaves that channel exactly as it is — the sentinel
-/// MAVLink defines as "ignore this field" for this specific message. `0`
-/// releases that channel back to the RC radio. Any other value is a raw
-/// microsecond PWM value to command. The frontend never sends `0` today —
-/// it only ever holds a channel — but the message supports it for whenever
-/// a "give control back" action gets added.
+/// `channels` is channels 1-8: `65535` leaves one as is, `0` releases it to the radio, anything
+/// else is PWM in microseconds.
 #[tauri::command]
 pub fn send_rc_override(app: AppHandle, channels: [u16; 8]) -> Result<(), String> {
     let link = app.state::<LinkState>();
@@ -316,7 +260,7 @@ pub fn send_rc_override(app: AppHandle, channels: [u16; 8]) -> Result<(), String
         chan8_raw: channels[7],
         target_system: target.0,
         target_component: target.1,
-        // Extension channels 9-18: 0 = ignore (per the MAVLink spec invalid value)
+        // Channels 9-18: 0 = ignore
         ..RC_CHANNELS_OVERRIDE_DATA::DEFAULT
     };
 
@@ -324,19 +268,9 @@ pub fn send_rc_override(app: AppHandle, channels: [u16; 8]) -> Result<(), String
     Ok(())
 }
 
-/// Fire-and-forget 0%-throttle `MAV_CMD_DO_MOTOR_TEST` to every motor in
-/// `motors`, one message each, none of them waited on. This deliberately
-/// does NOT go through `send_vehicle_command`/`commands::send_sync`: that
-/// path tracks exactly one pending sender *per command type* in
-/// `CommandState`, not one per call — sending several `MAV_CMD_DO_MOTOR_TEST`
-/// commands concurrently (one per motor, which is exactly what "stop every
-/// motor at once" needs) makes each new call's sender clobber the previous
-/// one's before it ever sees its ack, and the clobbered one's `send_sync`
-/// then sees its sender dropped and fails immediately with a misleading
-/// "did not acknowledge in time". An emergency stop has no business waiting
-/// on an ack anyway: it's telling the vehicle to do something, not asking it
-/// to confirm it did, and every motor needs to hear it promptly rather than
-/// one at a time through a contested slot.
+/// Stops every motor at once, without waiting for acks. `send_vehicle_command` tracks one
+/// pending sender per command type, so concurrent motor tests would clobber each other and
+/// fail.
 #[tauri::command]
 pub fn stop_all_motor_tests(app: AppHandle, motors: Vec<u8>) -> Result<(), String> {
     let target = app

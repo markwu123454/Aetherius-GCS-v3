@@ -69,8 +69,6 @@ const FLIGHT_TRIMS: FlightTrimConfig[] = [
     },
 ];
 
-// ── Shared number input ────────────────────────────────────────────────────
-
 interface TrimInputProps {
     value: number | undefined;
     min: number;
@@ -123,8 +121,6 @@ function TrimInput({value, min, max, step, decimals, disabled, onCommit}: TrimIn
     );
 }
 
-// ── AHRS trim row (radians ↔ degrees) ──────────────────────────────────────
-
 interface AhrsTrimRowProps {
     label: string;
     param: string;
@@ -168,8 +164,6 @@ function AhrsTrimRow({label, param, live, onSet}: AhrsTrimRowProps) {
         </div>
     );
 }
-
-// ── Channel trim row (SERVO / RC) ──────────────────────────────────────────
 
 interface ChannelTrimRowProps {
     prefix: "SERVO" | "RC";
@@ -216,8 +210,6 @@ function ChannelTrimRow({prefix, channel, live, onSet}: ChannelTrimRowProps) {
     );
 }
 
-// ── Flight trim row ────────────────────────────────────────────────────────
-
 interface FlightTrimRowProps extends FlightTrimConfig {
     live: Map<string, LiveParamEntry>;
     onSet: (name: string, value: number) => Promise<number>;
@@ -259,8 +251,6 @@ function FlightTrimRow({label, param, unit, min, max, step, decimals, toDisplay,
         </div>
     );
 }
-
-// ── Panel ──────────────────────────────────────────────────────────────────
 
 export default function TrimSetupPanel({live, onSet, firmware}: TrimSetupPanelProps) {
     const isPlane = firmware === "ArduPlane";

@@ -12,27 +12,20 @@ const LEVEL_ROTATION: PlaneRotationDeg = {roll: 0, pitch: 0, yaw: 0};
 
 interface CompassCoverageViewportProps {
     vehicleKind: VehicleKind | null;
-    /** Live attitude, `null` until telemetry has actually arrived. */
+    /** `null` until telemetry has arrived. */
     rotationDeg: PlaneRotationDeg | null;
     coveredMask: boolean[];
-    /** Live body-frame field while calibrating, for the coverage arrow. */
+    /** Body frame. */
     field: MagField | null;
 }
 
-/**
- * Drag-to-orbit viewport showing the coverage sphere and field arrow around
- * the vehicle model (see `CoverageSphere`).
- */
 export default function CompassCoverageViewport({vehicleKind, rotationDeg, coveredMask, field}: CompassCoverageViewportProps) {
     const [viewYaw, setViewYaw] = useState(0);
     const drag = useOrbitDrag(viewYaw, setViewYaw);
     const rotation = rotationDeg ?? LEVEL_ROTATION;
 
-    // Yaw here is absolute heading, so a camera fixed looking north showed
-    // the model turned by however far the operator happened to be facing
-    // from north. Start it behind the vehicle instead — the view the accel
-    // panel always has — on the first real attitude; yaw turns the model
-    // from there, and dragging still orbits freely.
+    // Yaw is absolute, so start the camera behind the vehicle on the first real attitude rather
+    // than facing north.
     const alignedRef = useRef(false);
     useEffect(() => {
         if (alignedRef.current || rotationDeg === null) return;

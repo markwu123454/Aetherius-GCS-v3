@@ -8,14 +8,8 @@ use serde::Serialize;
 
 use crate::scripting::LocalEntry;
 
-/// Every relative path this module accepts from the frontend is
-/// forward-slash separated (`"utils/thing.lua"`, `""` for the root) — the
-/// same contract as the local/vehicle scripting trees (see
-/// `scripting::local_fs::validate_relative_path`), re-checked here rather
-/// than shared, since an SD card root is an arbitrary user-chosen folder
-/// rather than a path this app controls: only "normal" components are
-/// allowed, so nothing can walk out of the folder the user picked via `..`,
-/// a drive prefix, or a root anchor.
+/// Same contract as `scripting::local_fs::validate_relative_path`: nothing may escape the
+/// folder the user picked.
 fn validate_relative_path(relative: &str) -> Result<(), String> {
     for component in Path::new(relative).components() {
         if !matches!(component, Component::Normal(_)) {
@@ -98,20 +92,13 @@ pub fn rename_sdcard(root: String, old_path: String, new_path: String, overwrite
     fs::rename(old_resolved, new_resolved).map_err(|e| e.to_string())
 }
 
-// --- Discovery: logs and param files can be anywhere under the chosen
-// root (a real SD card nests dataflash logs a couple of folders down, e.g.
-// `APM/LOGS/*.BIN`), so both are found by a bounded recursive scan rather
-// than requiring the user to point the folder picker at the exact
-// subfolder. ---
+// Logs and param files can be nested (e.g. `APM/LOGS/*.BIN`), so they're found by a bounded
+// recursive scan.
 
 const MAX_SCAN_ENTRIES: usize = 20_000;
 const MAX_SCAN_DEPTH: usize = 8;
 
-/// Collects every file under `dir` whose extension matches `ext`
-/// (case-insensitive) into `out`, as absolute paths. An unreadable
-/// subfolder (permissions, a broken removable-media mount) just
-/// contributes nothing rather than failing the whole scan — one bad
-/// folder on the card shouldn't hide every log that isn't in it.
+/// `ext` is case-insensitive. Unreadable subfolders are skipped rather than failing the scan.
 fn find_by_extension(dir: &Path, depth: usize, ext: &str, out: &mut Vec<PathBuf>) {
     if depth > MAX_SCAN_DEPTH || out.len() >= MAX_SCAN_ENTRIES {
         return;
@@ -141,15 +128,12 @@ pub struct SdCardLogEntry {
     pub relative_path: String,
     pub absolute_path: String,
     pub size: u64,
-    /// Seconds since the Unix epoch — `None` if the filesystem can't report
-    /// a modified time (some removable-media filesystems don't).
+    /// Unix seconds; `None` if the filesystem doesn't report it.
     pub modified_unix: Option<u64>,
 }
 
-/// By file name (root-relative path, ascending) — ArduPilot names these
-/// sequentially and zero-padded (`00000001.BIN`, `00000002.BIN`, ...), so
-/// this also reads chronologically in the common case, and stays stable
-/// regardless of what a card reader or copy operation did to file mtimes.
+/// By name: ArduPilot numbers logs sequentially with zero padding, and copying can change
+/// mtimes.
 #[tauri::command]
 pub fn list_sdcard_logs(root: String) -> Result<Vec<SdCardLogEntry>, String> {
     let root_path = PathBuf::from(&root);
@@ -172,19 +156,12 @@ pub fn list_sdcard_logs(root: String) -> Result<Vec<SdCardLogEntry>, String> {
     Ok(entries)
 }
 
-// --- Scripts: ArduPilot has one documented place it looks for Lua scripts
-// (`APM/scripts`, the same virtual path the live vehicle mirror exposes
-// over MAVLink FTP — see `scripting::scriptFiles`'s `/APM/scripts`
-// comment), so the Scripts page roots itself there directly instead of
-// making the operator browse down to it through whatever else is on the
-// card. ---
+// ArduPilot only looks for scripts in `APM/scripts`, so the Scripts page opens there directly.
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptsDirResolution {
-    /// Absolute path — either where scripts were actually found, or (when
-    /// `exists` is `false`) the canonical `APM/scripts` location a
-    /// "create it" action should create.
+    /// Absolute. When `exists` is `false`, the canonical `APM/scripts` to create.
     pub path: String,
     pub exists: bool,
 }
@@ -194,12 +171,8 @@ fn has_lua_file(dir: &Path) -> bool {
     read.flatten().any(|entry| entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lua")))
 }
 
-/// Tries, in order: the real SD card layout (`<root>/APM/scripts`), a
-/// folder picker pointed at the `APM` folder itself (`<root>/scripts`),
-/// and a folder picker pointed at the scripts folder itself (a `.lua` file
-/// sitting directly in `root`). Falls back to the canonical
-/// `<root>/APM/scripts` — not yet on disk — so the caller can offer to
-/// create the one place ArduPilot will actually look.
+/// Tries `<root>/APM/scripts`, `<root>/scripts` (`APM` was picked), then `root` itself (the
+/// scripts folder was picked). Falls back to the first, not yet on disk.
 #[tauri::command]
 pub fn resolve_sdcard_scripts_dir(root: String) -> Result<ScriptsDirResolution, String> {
     let root_path = PathBuf::from(&root);
@@ -218,11 +191,7 @@ pub fn resolve_sdcard_scripts_dir(root: String) -> Result<ScriptsDirResolution, 
     Ok(ScriptsDirResolution {path: canonical.to_string_lossy().to_string(), exists: false})
 }
 
-/// Creates `path` (and any missing parent — `APM` may not exist yet
-/// either) — the "create it" counterpart to a `resolve_sdcard_scripts_dir`
-/// result with `exists: false`. Takes the already-resolved absolute path
-/// directly rather than a `root`/relative pair like every other command
-/// here, since that resolution is exactly what produced it.
+/// For a `resolve_sdcard_scripts_dir` result with `exists: false`; takes its absolute path.
 #[tauri::command]
 pub fn create_sdcard_scripts_dir(path: String) -> Result<(), String> {
     fs::create_dir_all(PathBuf::from(&path)).map_err(|e| e.to_string())

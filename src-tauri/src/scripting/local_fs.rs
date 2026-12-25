@@ -19,12 +19,9 @@ fn scripts_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Every path this module accepts from the frontend is relative and
-/// forward-slash separated (`"utils/helper.lua"`, `""` for a root). This is
-/// the one check every one of them goes through before touching a real
-/// filesystem or being embedded in an FTP request: only "normal" components
-/// allowed — no `..`, no drive prefixes, no root anchors — so nothing can
-/// walk outside the tree it was handed for.
+/// Every frontend path must pass this before touching a filesystem or FTP request. Paths are
+/// relative and forward-slash separated (`""` is the root); `..`, drive prefixes and root
+/// anchors are rejected so nothing escapes the tree.
 pub(super) fn validate_relative_path(relative: &str) -> Result<(), String> {
     for component in Path::new(relative).components() {
         if !matches!(component, Component::Normal(_)) {

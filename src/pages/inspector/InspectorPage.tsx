@@ -3,9 +3,7 @@ import {Search} from "@carbon/icons-react";
 import {useInspectorStats} from "@/lib/inspector/useInspectorStats.ts";
 import type {InspectorRow} from "@/lib/inspector/inspector.ts";
 
-/** A row whose last arrival is older than this reads as stopped rather than
- * merely slow — long enough to ride out an ordinary radio hiccup, short
- * enough that "stopped" is still noticed quickly. */
+/** Long enough to ride out a radio hiccup. */
 const STALE_MS = 3000;
 
 function ageText(ageMs: number): string {
@@ -43,13 +41,8 @@ function StatRow({row, isSelected, onSelect}: RowProps) {
 }
 
 /**
- * Raw MAVLink traffic, verbatim — one row per message type seen since
- * launch (or since Clear), with Hz/count/age and up to its last 10 messages
- * expandable on the right, newest first. Owns no interpretation of any
- * message; this is the one page in the app that deliberately doesn't turn
- * wire data into a judgment, for exactly the case every other page's
- * judgment turns out to be wrong or incomplete and the raw traffic is what's
- * needed to tell why.
+ * Raw MAVLink traffic, deliberately uninterpreted, for when another page's reading of it is in
+ * doubt.
  */
 export default function InspectorPage() {
     const stats = useInspectorStats();

@@ -18,9 +18,7 @@ use tokio::sync::mpsc;
 use crate::link::LinkState;
 use crate::telemetry::VehicleKind;
 
-/// Sends into whatever upload is currently listening, if any. `Err` (no
-/// upload in flight) is expected and fine to drop — it just means this
-/// MAVLink message arrived with nobody asking for it.
+/// `Err` only means no upload is waiting for this event.
 fn forward(app: &AppHandle, event: MissionEvent) {
     let state = app.state::<MissionState>();
     let guard = state.tx.lock().unwrap_or_else(|e| e.into_inner());
@@ -29,9 +27,7 @@ fn forward(app: &AppHandle, event: MissionEvent) {
     }
 }
 
-/// What the read thread hands the in-flight `upload_mission`/`download_mission`
-/// call: the vehicle asking for a specific item (upload), the terminal ack
-/// (upload), or — on the way down — the item count and each item itself.
+/// What the read thread hands the in-flight transfer.
 pub enum MissionEvent {
     Requested(u16),
     Ack(MavMissionResult),
@@ -39,17 +35,13 @@ pub enum MissionEvent {
     Item(MISSION_ITEM_INT_DATA),
 }
 
-/// Holds the sender side of the channel for exactly one in-flight upload.
-/// Its own emptiness *is* the "only one upload at a time" lock — a second
-/// `upload_mission` call sees `Some` here and refuses to start.
+/// Empty means no transfer is running; it doubles as the one-at-a-time lock.
 #[derive(Default)]
 pub struct MissionState {
     tx: Mutex<Option<mpsc::UnboundedSender<MissionEvent>>>,
 }
 
-/// Action type for each waypoint, matching the TypeScript `WaypointAction` union.
-/// `Serialize` is for `download_mission`'s reply; `Deserialize` is for
-/// `upload_mission`'s input — the same enum reads back what it writes.
+/// Matches the TypeScript `WaypointAction` union.
 #[derive(Deserialize, Serialize, Default, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 pub enum WaypointAction {
@@ -61,17 +53,14 @@ pub enum WaypointAction {
     Land,
 }
 
-/// The frontend's waypoint shape (`src/mission/mission.ts`). `id` is
-/// frontend-only (React keys) and simply isn't declared here — serde ignores
-/// fields a struct doesn't ask for, so the extra key in the JSON is harmless.
+/// Mirrors `src/lib/mission/mission.ts`; the frontend-only `id` is ignored.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Waypoint {
     pub lat: f64,
     pub lon: f64,
     pub altitude: f32,
-    /// Per-waypoint speed override (m/s). Stored in the mission draft but not
-    /// yet uploaded — DO_CHANGE_SPEED interleaving is planned for a later pass.
+    /// m/s. Not uploaded yet: that needs interleaved DO_CHANGE_SPEED items.
     #[serde(default)]
     pub speed: Option<f32>,
     #[serde(default)]
@@ -82,8 +71,7 @@ pub fn on_request_int(app: &AppHandle, data: &MISSION_REQUEST_INT_DATA) {
     forward(app, MissionEvent::Requested(data.seq));
 }
 
-// ArduPilot's exact variant can depend on firmware version — this legacy
-// message is handled defensively alongside MISSION_REQUEST_INT.
+// Some firmware versions send this instead of MISSION_REQUEST_INT.
 #[allow(deprecated)]
 pub fn on_request(app: &AppHandle, data: &MISSION_REQUEST_DATA) {
     forward(app, MissionEvent::Requested(data.seq));
@@ -101,18 +89,9 @@ pub fn on_item_int(app: &AppHandle, data: &MISSION_ITEM_INT_DATA) {
     forward(app, MissionEvent::Item(data.clone()));
 }
 
-/// Turns the operator's waypoints into the actual MISSION_ITEM_INT sequence
-/// ArduPilot expects. ArduPilot treats item `seq == 0` as the vehicle's home
-/// position, not the first real waypoint — so this emits `waypoints.len() + 1`
-/// items: item 0 is home (absolute frame, current position, altitude left at
-/// 0.0 as a placeholder — the snapshot doesn't carry an AMSL altitude to put
-/// there, and ArduPilot's own handling of this field is exactly what the SITL
-/// smoke test in the task notes is meant to check); items 1..N are the real
-/// waypoints, relative-altitude frame.
-///
-/// If SITL shows item indexing doesn't land where expected, the fallback is
-/// dropping the home item entirely (`count = waypoints.len()`, real items at
-/// 0..N-1) — a change confined to this function.
+/// ArduPilot treats seq 0 as home, so item 0 is home (absolute frame, altitude a 0.0
+/// placeholder since the snapshot has no AMSL altitude) and waypoints start at 1 in the
+/// relative-altitude frame.
 fn build_upload_items(
     waypoints: &[Waypoint],
     home: (f64, f64),
@@ -243,8 +222,8 @@ pub async fn upload_mission(app: AppHandle, waypoints: Vec<Waypoint>) -> Result<
         }
         *guard = Some(tx);
     }
-    // Only created after the check above succeeds — bailing out on "already
-    // in progress" must never clear someone else's in-flight sender.
+    // Created only after the check above: bailing out must never clear another transfer's
+    // sender.
     let _guard = ClearOnDrop(app.clone());
 
     let items = build_upload_items(&waypoints, home, target, include_takeoff);
@@ -275,10 +254,7 @@ pub async fn upload_mission(app: AppHandle, waypoints: Vec<Waypoint>) -> Result<
             Ok(Some(MissionEvent::Ack(other))) => {
                 return Err(format!("vehicle rejected the mission: {other:?}"));
             }
-            // A `Count`/`Item` landing here would mean a download's replies
-            // arrived during an upload — can't happen while the shared
-            // `MissionState` lock enforces one transfer at a time, but
-            // ignoring rather than erroring costs nothing if it ever does.
+            // Can't happen while `MissionState` allows one transfer at a time.
             Ok(Some(MissionEvent::Count(_) | MissionEvent::Item(_))) => {}
             Ok(None) => {
                 return Err("mission channel closed unexpectedly".to_string());
@@ -290,18 +266,13 @@ pub async fn upload_mission(app: AppHandle, waypoints: Vec<Waypoint>) -> Result<
     }
 }
 
-/// One waypoint as reconstructed from the vehicle's own mission list — the
-/// reply shape for `download_mission`, mirroring `Waypoint` minus the
-/// frontend-only `id`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadedWaypoint {
     pub lat: f64,
     pub lon: f64,
     pub altitude: f32,
-    /// Always `None` — the vehicle's mission list carries no per-item speed
-    /// (that would ride a separate DO_CHANGE_SPEED item), same limitation
-    /// noted on `Waypoint::speed`.
+    /// Always `None`: speed would ride on a separate DO_CHANGE_SPEED item.
     pub speed: Option<f32>,
     pub action: WaypointAction,
 }
@@ -310,15 +281,12 @@ pub struct DownloadedWaypoint {
 #[serde(rename_all = "camelCase")]
 pub struct DownloadedMission {
     pub waypoints: Vec<DownloadedWaypoint>,
-    /// Items the vehicle reported that don't map onto the editor's five
-    /// actions (e.g. DO_* items) — dropped rather than guessed at, since
-    /// their `x`/`y` aren't necessarily even a position. Surfaced so the
-    /// frontend can tell the operator their round-trip wasn't lossless.
+    /// Items with no matching editor action, dropped because their `x`/`y` may not be a
+    /// position. Shown to the operator.
     pub skipped: u32,
 }
 
-/// Maps a downloaded `MAV_CMD_NAV_*` item onto the editor's action set. `None`
-/// for anything else — the caller counts and drops those.
+/// `None` for anything without a matching action; the caller counts those.
 fn action_for_command(command: MavCmd) -> Option<WaypointAction> {
     match command {
         MavCmd::MAV_CMD_NAV_WAYPOINT => Some(WaypointAction::Waypoint),
@@ -330,21 +298,10 @@ fn action_for_command(command: MavCmd) -> Option<WaypointAction> {
     }
 }
 
-/// Reverses `build_upload_items`: item 0 is always ArduPilot's home entry, so
-/// it's dropped the same way it's synthesized on upload rather than shown as
-/// an editable waypoint. Every other recognized nav item becomes one
-/// `DownloadedWaypoint`; `x`/`y` are read back as lat/lon *1e7 regardless of
-/// frame, which holds for the GLOBAL* frames this app ever uploads but is
-/// not a general decoder for a mission built by another GCS in a local frame.
+/// Drops item 0 (home). Assumes the GLOBAL* frames this app uploads.
 ///
-/// One asymmetry with upload worth knowing about: a multirotor/plane upload
-/// also synthesizes its own separate NAV_TAKEOFF item right after home (see
-/// `build_upload_items`) — that synthetic item downloads back as an ordinary
-/// leading "takeoff" waypoint at (0, 0) rather than being recognized and
-/// dropped, so a round-tripped mission can gain one extra bogus waypoint at
-/// the start. Fixing that would mean teaching download to recognize "looks
-/// synthetic", which risks dropping a real first waypoint that legitimately
-/// is a takeoff at the origin — left as a known gap rather than guessed at.
+/// Known gap: the NAV_TAKEOFF that `build_upload_items` synthesizes comes back as an extra
+/// takeoff waypoint at (0, 0), since dropping it could also drop a real one.
 fn convert_downloaded_items(items: &[MISSION_ITEM_INT_DATA]) -> (Vec<DownloadedWaypoint>, u32) {
     let mut waypoints = Vec::with_capacity(items.len().saturating_sub(1));
     let mut skipped = 0u32;
@@ -367,12 +324,8 @@ fn convert_downloaded_items(items: &[MISSION_ITEM_INT_DATA]) -> (Vec<DownloadedW
     (waypoints, skipped)
 }
 
-/// The download side of the mission protocol: `MISSION_REQUEST_LIST` →
-/// `MISSION_COUNT`, then one `MISSION_REQUEST_INT`/`MISSION_ITEM_INT`
-/// round trip per item, finished off with an ack so the vehicle knows the
-/// transfer completed rather than timing out on its own end. Shares
-/// `MissionState`'s single-sender slot with `upload_mission`, so the two
-/// can't run concurrently against each other either.
+/// Shares `MissionState` with `upload_mission`, so they can't run together. The final ack keeps
+/// the vehicle from timing out.
 #[tauri::command]
 pub async fn download_mission(app: AppHandle) -> Result<DownloadedMission, String> {
     let link = app.state::<LinkState>();
@@ -447,8 +400,7 @@ pub async fn download_mission(app: AppHandle) -> Result<DownloadedMission, Strin
                     items.push(item);
                     break;
                 }
-                // A stale reply for an earlier seq, or an unrelated event —
-                // keep waiting for the one that was actually just asked for.
+                // A stale reply or unrelated event; keep waiting.
                 Ok(Some(_)) => {}
                 Ok(None) => return Err("mission channel closed unexpectedly".to_string()),
                 Err(_) => return Err(format!("vehicle did not respond with item {seq} in time")),

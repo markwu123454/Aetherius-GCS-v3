@@ -10,50 +10,24 @@ import AddRowDrawer from "./analysis/AddRowDrawer.tsx";
 import {ROW_BUTTON_COL_WIDTH_PX, ROW_LABEL_WIDTH_PX} from "./analysis/draw.ts";
 
 interface LogAnalysisPageProps {
-    /** Local path of the log to analyze — set by the Logs page's Analyze
-     * button (see `App.tsx`, which owns this as a sibling of the page the
-     * same way it owns the Mission draft). `null` shouldn't come up in
-     * practice, since Analyze only opens this page with a path already in
-     * hand, but is handled rather than assumed away. */
+    /** Set by the Logs page's Analyze button. */
     path: string | null;
 }
 
-/** How much one wheel "click" zooms by. Repeated scrolling compounds this,
- * same as any zoom-on-scroll surface (a map, DevTools' Performance tab). */
 const ZOOM_STEP = 1.15;
-/** Below this many pixels of pointer movement, a press-release is treated
- * as a click-to-seek rather than a pan — distinguishes "I clicked a point
- * in time" from "I dragged and happened to end up somewhere." */
+/** Less movement than this is a click-to-seek, not a pan. */
 const DRAG_THRESHOLD_PX = 3;
 
 /**
- * The multi-row synced timeline: Arm state and Mode pinned at the top,
- * whatever rows have been added below, the console (`MSG`) track pinned at
- * the bottom, and a whole-flight overview bar for coarse navigation. Every
- * row shares one time axis, controlled by wheel + modifiers — matching
- * Chrome DevTools' Performance panel rather than inventing a scheme:
- * plain wheel scrolls the row list vertically, Ctrl/Cmd+wheel zooms the
- * time axis (this is also how browsers report trackpad pinch-to-zoom, so
- * pinch works for free), Shift+wheel (or a trackpad's own horizontal
- * swipe) pans it, and Alt+wheel scales every row's height at once,
- * proportionally — the DAW/video-editor "vertical zoom" convention. A
- * click on a row seeks the playhead; a drag pans instead. Driven by
- * `useLogAnalysis`, which talks to `logs/analysis.rs`'s
- * `open_log`/`get_log_series`/`get_log_text_events`.
- *
- * Deliberately out of scope for this pass: the cockpit strip (attitude
- * indicator / map / RC sticks reused from the Manual panel's widgets),
- * derived stick-axis rows (raw `RCIN` channels are addable, the
- * param-aware resolved axis isn't yet), and the auto-diagnosis pass.
+ * Rows share one time axis, controlled as in Chrome DevTools' Performance panel: wheel scrolls
+ * the rows, Ctrl/Cmd+wheel or pinch zooms, Shift+wheel or a horizontal swipe pans, and
+ * Alt+wheel scales row heights. Click seeks; drag pans.
  */
 export default function LogAnalysisPage({path}: LogAnalysisPageProps) {
     const analysis = useLogAnalysis(path);
     const [drawerOpen, setDrawerOpen] = useState(false);
     const dragRef = useRef<{lastX: number; moved: boolean} | null>(null);
-    // A small activation distance so grabbing a row's drag handle to
-    // reorder it doesn't fire on every plain click — has to actually move
-    // a few pixels first, same threshold philosophy as `DRAG_THRESHOLD_PX`
-    // below for the pan-vs-seek gesture.
+    // So a plain click on the drag handle doesn't start a reorder.
     const sensors = useSensors(useSensor(PointerSensor, {activationConstraint: {distance: 4}}));
 
     if (!path) {
@@ -79,10 +53,7 @@ export default function LogAnalysisPage({path}: LogAnalysisPageProps) {
     const {summary, visibleRange, rows, seriesByType, playheadUs} = analysis;
     const span = visibleRange.endUs - visibleRange.startUs;
 
-    /** Fraction (0–1) across just the canvas region of a row — excludes
-     * the fixed label column and button column on either side, which
-     * `ROW_LABEL_WIDTH_PX`/`ROW_BUTTON_COL_WIDTH_PX` describe (see
-     * `draw.ts` for why those live there rather than being guessed twice). */
+    /** 0–1 across the row's canvas, excluding the label and button columns. */
     function canvasFraction(clientX: number, rect: DOMRect): number {
         const usable = Math.max(1, rect.width - ROW_LABEL_WIDTH_PX - ROW_BUTTON_COL_WIDTH_PX);
         return Math.min(1, Math.max(0, (clientX - rect.left - ROW_LABEL_WIDTH_PX) / usable));
@@ -93,17 +64,13 @@ export default function LogAnalysisPage({path}: LogAnalysisPageProps) {
         const rect = e.currentTarget.getBoundingClientRect();
         const usable = Math.max(1, rect.width - ROW_LABEL_WIDTH_PX - ROW_BUTTON_COL_WIDTH_PX);
 
-        // Alt+wheel scales every row's height at once, proportionally —
-        // the DAW/video-editor "vertical zoom all tracks" gesture.
         if (e.altKey) {
             e.preventDefault();
             analysis.resizeAllRows(e.deltaY > 0 ? 1 / ZOOM_STEP : ZOOM_STEP);
             return;
         }
 
-        // Ctrl/Cmd+wheel zooms — also how browsers report trackpad
-        // pinch-to-zoom (as a wheel event with ctrlKey set), so pinch
-        // zooms this for free without any extra handling.
+        // Browsers report trackpad pinch as a wheel event with ctrlKey set.
         if (e.ctrlKey || e.metaKey) {
             e.preventDefault();
             const fraction = canvasFraction(e.clientX, rect);
@@ -112,11 +79,7 @@ export default function LogAnalysisPage({path}: LogAnalysisPageProps) {
             return;
         }
 
-        // Shift+wheel, or a trackpad's own horizontal swipe (deltaX
-        // dominant with no modifier held), pans along the time axis.
-        // Some platforms convert Shift+vertical into deltaX before this
-        // handler even runs; falling back to deltaY covers the ones that
-        // don't.
+        // Some platforms turn Shift+wheel into deltaX; use deltaY on those that don't.
         if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
             e.preventDefault();
             const delta = e.deltaX !== 0 ? e.deltaX : e.deltaY;
@@ -125,19 +88,11 @@ export default function LogAnalysisPage({path}: LogAnalysisPageProps) {
             return;
         }
 
-        // Plain vertical wheel: leave it alone entirely so the browser
-        // scrolls the row list normally, same as any other scrollable list.
+        // Plain wheel: let the browser scroll the row list.
     }
 
     function handlePointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-        // A row's own eye/trash/drag-handle buttons and its resize
-        // `Splitter` (role="separator") all live inside this same
-        // container — capturing the pointer here unconditionally would
-        // steal it away from theirs (setPointerCapture transfers, it
-        // doesn't share), which is exactly what left the splitter stuck
-        // "dragging" forever and only trackable while the cursor stayed
-        // over its own 1px strip. Let those own their gesture instead of
-        // starting a pan here too.
+        // Capturing the pointer here would steal it from the row's buttons and `Splitter`.
         if ((e.target as HTMLElement).closest('button, [role="separator"]')) {
             return;
         }

@@ -1,6 +1,3 @@
-//! `help`, `help COMMAND`, `help errors` and `help --json`, all generated
-//! from the catalog.
-
 use serde_json::{json, Value};
 
 use aetherius_cli::catalog::{self, CommandDef, GLOBAL_OPTIONS};
@@ -37,7 +34,6 @@ pub fn overview() -> String {
     out
 }
 
-/// The synopsis with its bracketed options dropped, for the overview list.
 fn short_synopsis(line: &str) -> String {
     let mut out = String::new();
     let mut depth = 0;
@@ -184,8 +180,7 @@ pub fn catalog_json() -> Value {
     })
 }
 
-/// Resolves `help` topic words to a command (`["params", "set"]` →
-/// `params set`), also accepting a bare group name's first command.
+/// A bare group name resolves to its first command.
 pub fn find_topic(words: &[String]) -> Option<&'static CommandDef> {
     let joined = words.join(" ");
     catalog::find(&joined)

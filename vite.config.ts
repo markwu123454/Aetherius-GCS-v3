@@ -16,18 +16,14 @@ export default defineConfig(() => ({
         },
     },
 
-    // maplibre-gl loads its tile-parsing code via a Web Worker; Vite's dep
-    // pre-bundler mishandles that worker entry (ships it empty), so tiles
-    // never finish parsing. Excluding it from pre-bundling avoids that.
+    // Pre-bundling breaks maplibre-gl's worker, so tiles never finish parsing.
     optimizeDeps: {
         exclude: ["maplibre-gl"],
     },
 
-    // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-    //
-    // 1. prevent Vite from obscuring rust errors
+    // Keep Rust errors visible.
     clearScreen: false,
-    // 2. tauri expects a fixed port, fail if that port is not available
+    // Tauri expects a fixed port.
     server: {
         port: 1420,
         strictPort: true,
@@ -40,7 +36,6 @@ export default defineConfig(() => ({
             }
             : undefined,
         watch: {
-            // 3. tell Vite to ignore watching `src-tauri`
             ignored: ["**/src-tauri/**"],
         },
     },

@@ -1,12 +1,7 @@
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {DisplayMode} from "./settings.ts";
 
-/**
- * Pushes a display preference onto the actual OS window. Fullscreen and
- * decorations are independent window properties, so leaving fullscreen has
- * to explicitly restore decorations rather than assuming they come back on
- * their own.
- */
+/** Leaving fullscreen doesn't restore decorations, so set both explicitly. */
 export async function applyDisplayMode(mode: DisplayMode): Promise<void> {
     const window = getCurrentWindow();
 

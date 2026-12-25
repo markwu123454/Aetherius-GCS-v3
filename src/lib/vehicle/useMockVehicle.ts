@@ -3,7 +3,7 @@ import {VehicleState} from "./vehicle.ts";
 
 const TICK = 500;
 
-// Already stripped of `PREARM_TEXT_PREFIX`, matching what the real path stores.
+// `PREARM_TEXT_PREFIX` already stripped, as in the real path.
 const INITIAL_REASONS = ["Compass not calibrated", "GPS horizontal speed error"];
 
 function initial(): VehicleState {
@@ -22,7 +22,7 @@ function initial(): VehicleState {
         throttle: 0,
         vehicleKind: "multirotor",
         prearmPass: false,
-        prearmReasons: INITIAL_REASONS.map((text) => ({text})),
+        prearmReasons: INITIAL_REASONS.map((text) => ({text, since: now})),
         disabledChecks: ["Board voltage"],
         battery: {voltage: 16.4, current: 2.1, consumed: 320, percent: 82},
         gps: {fix: "3d", satellites: 17, hdop: 0.8},
@@ -50,12 +50,7 @@ function drift(value: number, amount: number, min: number, max: number): number 
     return Math.min(max, Math.max(min, value + (Math.random() - 0.5) * amount));
 }
 
-/**
- * Stand-in for the MAVLink link so the status strip can be built and reviewed
- * before any of the transport exists. Values drift the way real telemetry does
- * rather than sitting still, which is what makes the tabular-numeral and
- * staleness treatments worth checking.
- */
+/** Values drift like real telemetry, to exercise tabular numerals and staleness. */
 export function useMockVehicle(): VehicleState {
     const [state, setState] = useState<VehicleState>(initial);
 
@@ -95,7 +90,6 @@ export function useMockVehicle(): VehicleState {
     return state;
 }
 
-/** Re-renders once a second so staleness is judged against a moving clock. */
 export function useNow(interval = 1_000): number {
     const [now, setNow] = useState(() => Date.now());
 

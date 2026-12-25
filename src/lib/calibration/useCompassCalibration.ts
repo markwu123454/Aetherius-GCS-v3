@@ -9,18 +9,15 @@ const MAG_CAL_SUCCESS = 4;
 
 export interface CompassCalProgress {
     completionPct: number;
-    /** Length `COMPASS_CAL_SECTION_COUNT`, index-aligned with `compassCalGrid.ts`. */
+    /** Index-aligned with `compassCalGrid.ts`. */
     coveredMask: boolean[];
 }
 
 export interface CompassCalReport {
     success: boolean;
-    /** RMS milligauss residual from ArduPilot's ellipsoid fit — lower is
-     * better. The one calibration in this app with a real quality number. */
+    /** RMS milligauss residual of ArduPilot's ellipsoid fit; lower is better. */
     fitness: number;
-    /** Raw `MAG_CAL_STATUS` value from ArduPilot: 4=success, 5=failed,
-     * 6=bad_orientation, 7=bad_radius. Kept raw so the UI can show the
-     * specific reason without this layer having to enumerate them. */
+    /** Raw `MAG_CAL_STATUS`: 4=success, 5=failed, 6=bad_orientation, 7=bad_radius. */
     calStatus: number;
 }
 
@@ -38,8 +35,7 @@ interface MagCalReportEvent {
     fitness: number;
 }
 
-/** First compass's live field from `RAW_IMU`, body frame (x nose, y right
- * wing, z belly), milligauss. Only its direction is used. */
+/** Body frame (x nose, y right wing, z belly), milligauss. Only its direction is used. */
 export interface MagField {
     x: number;
     y: number;
@@ -50,7 +46,7 @@ function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-/** Which compass ids (0-7) a `MAV_CMD_DO_START_MAG_CAL` bitmask names. */
+/** Compass ids (0-7) in a `MAV_CMD_DO_START_MAG_CAL` bitmask. */
 function idsInMask(mask: number): number[] {
     const ids: number[] = [];
     for (let bit = 0; bit < 8; bit++) {
@@ -62,16 +58,8 @@ function idsInMask(mask: number): number[] {
 }
 
 /**
- * ArduPilot's onboard compass calibration (`MAV_CMD_DO_START_MAG_CAL`) runs
- * every requested compass in parallel: each streams its own
- * `MAG_CAL_PROGRESS` (completion percentage, plus which of the 80
- * coverage-sphere sections it's sampled — see `compassCalGrid.ts`) and finishes
- * with its own `MAG_CAL_REPORT` (pass/fail and fitness). Calibration as a
- * whole is done once every compass named in `cal_mask` has reported —
- * there's no single "finished" message for the group.
- *
- * Unlike accel/gyro, cancelling mid-calibration is a real, clean operation
- * here (`MAV_CMD_DO_CANCEL_MAG_CAL`) rather than a best-effort escape hatch.
+ * Compasses calibrate in parallel, each with its own progress and report. There's no "finished"
+ * message for the group, so it's done once every compass in `cal_mask` has reported.
  */
 export function useCompassCalibration() {
     const [calibrating, setCalibrating] = useState(false);
@@ -80,9 +68,7 @@ export function useCompassCalibration() {
     const [field, setField] = useState<MagField | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    // Mirrored so the report handler can check "have all of them reported
-    // yet" synchronously against the latest value, without waiting on a
-    // render to see the previous report land.
+    // So the report handler can check for completion without waiting on a render.
     const reportsRef = useRef<Map<number, CompassCalReport>>(new Map());
     const calMaskRef = useRef<number | null>(null);
 
@@ -102,8 +88,7 @@ export function useCompassCalibration() {
         }
     }, []);
 
-    /** Drops the field arrow and hands RAW_IMU back to its default rate —
-     * every way a calibration ends goes through here. */
+    /** Every way a calibration ends goes through here. */
     const stopFieldStream = useCallback(() => {
         setField(null);
         sendVehicleCommand({type: "stopCompassFieldStream"}).catch(() => {});
@@ -115,8 +100,7 @@ export function useCompassCalibration() {
         sendVehicleCommand({type: "cancelCompassCalibration"}).catch((err) => setError(message(err)));
     }, [stopFieldStream]);
 
-    /** Cancel and surface a specific "stalled" message — called by the panel
-     * when progress stops advancing while the vehicle is still rotating. */
+    /** Called by the panel when progress stops while the vehicle is still rotating. */
     const stallCancel = useCallback(() => {
         setCalibrating(false);
         stopFieldStream();
@@ -161,10 +145,7 @@ export function useCompassCalibration() {
         }
     });
 
-    // A reboot (the panel's "Reboot Vehicle" after a successful run) or a
-    // lost link ends this calibration on the vehicle's side, and a reboot is
-    // what applies it — so go back to the start screen rather than keep
-    // showing "Reboot the vehicle" after it already happened.
+    // A reboot applies the calibration and a lost link ends it, so return to the start screen.
     useTauriEvent<ConnectionStatus>("link-status", (status) => {
         if (status !== "rebooting" && status !== "lost" && status !== "disconnected" && status !== "error") return;
         setCalibrating(false);

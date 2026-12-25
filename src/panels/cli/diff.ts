@@ -1,5 +1,4 @@
-/** One line of a line diff: kept (` `), removed (`-`) or added (`+`), with
- * its line number in the old or new text. */
+/** Kept (` `), removed (`-`) or added (`+`), with its line number in the old or new text. */
 export interface DiffLine {
     kind: " " | "-" | "+";
     text: string;
@@ -7,14 +6,10 @@ export interface DiffLine {
     newNo: number | null;
 }
 
-/** Above this many old×new line pairs the LCS table gets too big to build
- * in the panel; the caller shows the new file whole instead. */
+/** old×new lines, past which the LCS table is too big; the caller shows the whole file instead. */
 const MAX_CELLS = 4_000_000;
 
-/**
- * Line diff by longest common subsequence. `null` when the files are too
- * large to diff here.
- */
+/** `null` when the files are too large. */
 export function diffLines(oldText: string, newText: string): DiffLine[] | null {
     const a = oldText.split(/\r?\n/);
     const b = newText.split(/\r?\n/);
@@ -46,8 +41,7 @@ export function diffLines(oldText: string, newText: string): DiffLine[] | null {
     return out;
 }
 
-/** Only the changed lines and `context` lines around them; `null` entries
- * mark skipped stretches. */
+/** `null` entries mark skipped stretches. */
 export function hunks(lines: DiffLine[], context = 3): (DiffLine | null)[] {
     const keep = new Array(lines.length).fill(false);
     lines.forEach((line, index) => {

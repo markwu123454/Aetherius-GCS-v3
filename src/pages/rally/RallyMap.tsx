@@ -25,23 +25,17 @@ interface RallyMapProps {
     rally: RallyApi;
 }
 
-/**
- * Click anywhere on empty map to drop a new rally point; drag a marker to
- * relocate it; click a marker to remove it — the same interaction shape as
- * `GeofenceMap`'s vertex markers, minus everything about polygons/circles
- * this page has no equivalent of.
- */
+/** Click empty map to add, drag to move, click a marker to remove. */
 export default function RallyMap({rally}: RallyMapProps) {
     const {containerRef, mapRef, styleReady} = useBaseMap();
     const markersRef = useRef<Map<number, Marker>>(new Map());
     const vehicleMarkerRef = useRef<Marker | null>(null);
-    const hasCenteredRef = useRef(false);
+    const centeredOnRef = useRef<"standIn" | "fix" | null>(null);
     const vehicle = useVehicle();
 
     const rallyRef = useRef(rally);
     useEffect(() => { rallyRef.current = rally; }, [rally]);
 
-    // Click on empty map → add a new point there.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return;
@@ -52,7 +46,6 @@ export default function RallyMap({rally}: RallyMapProps) {
         return () => { map.off("click", onClick); };
     }, [mapRef]);
 
-    // Add source + layer once style is ready.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -78,7 +71,6 @@ export default function RallyMap({rally}: RallyMapProps) {
         });
     }, [styleReady, mapRef]);
 
-    // Keep the halo FeatureCollection in sync with React state.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -87,7 +79,6 @@ export default function RallyMap({rally}: RallyMapProps) {
         source.setData(buildFeatureCollection(rally.points, rally.selectedId));
     }, [mapRef, styleReady, rally.points, rally.selectedId]);
 
-    // Reconcile draggable point markers.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -154,12 +145,15 @@ export default function RallyMap({rally}: RallyMapProps) {
         }
     }, [mapRef, styleReady, rally.points]);
 
-    // Read-only vehicle dot, same as `GeofenceMap`.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady || !vehicle.position) return;
         const lngLat: LngLatLike = [vehicle.position.lon, vehicle.position.lat];
-        if (!vehicleMarkerRef.current) {
+        const isFix = vehicle.position.source === "gps";
+        if (!isFix) {
+            vehicleMarkerRef.current?.remove();
+            vehicleMarkerRef.current = null;
+        } else if (!vehicleMarkerRef.current) {
             const el = document.createElement("div");
             el.style.width = "14px";
             el.style.height = "14px";
@@ -172,8 +166,8 @@ export default function RallyMap({rally}: RallyMapProps) {
         } else {
             vehicleMarkerRef.current.setLngLat(lngLat);
         }
-        if (!hasCenteredRef.current) {
-            hasCenteredRef.current = true;
+        if (centeredOnRef.current === null || (centeredOnRef.current === "standIn" && isFix)) {
+            centeredOnRef.current = isFix ? "fix" : "standIn";
             map.easeTo({center: lngLat, zoom: VEHICLE_ZOOM, duration: 800});
         }
     }, [mapRef, styleReady, vehicle.position]);

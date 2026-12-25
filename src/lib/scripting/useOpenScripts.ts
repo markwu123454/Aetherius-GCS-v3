@@ -19,25 +19,19 @@ export interface OpenFile {
 
 export interface OpenScripts {
     selected: OpenFile | null;
-    /** Keyed by `nodeKey(root, path)` — edits not yet written back. */
+    /** Unsaved edits, keyed by `nodeKey(root, path)`. */
     dirty: Set<string>;
     saving: boolean;
     error: string | null;
     select: (root: Root, path: string) => void;
     save: () => Promise<void>;
-    /** Drops a file's in-memory model — used when it's deleted, renamed, or
-     * moved out from under the editor, not a normal "close tab" action. */
+    /** For files deleted, renamed or moved out from under the editor. */
     forget: (root: Root, path: string) => void;
 }
 
 /**
- * One Monaco model per opened file, local or vehicle, kept alive for the
- * page's lifetime so switching between files preserves undo history and
- * cursor position instead of re-fetching and re-tokenizing every click.
- * `editor` swaps its attached model on `select` rather than owning content
- * itself. A vehicle file is read straight into memory over MAVLink FTP and
- * saved the same way on Ctrl+S — local and vehicle differ only in where
- * `select`/`save` read from and write to.
+ * One Monaco model per opened file, kept so switching preserves undo history and cursor
+ * position.
  */
 export function useOpenScripts(editor: monaco.editor.IStandaloneCodeEditor | null): OpenScripts {
     const modelsRef = useRef<Map<string, OpenModel>>(new Map());
@@ -46,8 +40,7 @@ export function useOpenScripts(editor: monaco.editor.IStandaloneCodeEditor | nul
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // Every model this page opens is Monaco's to keep, not React's — disposed
-    // only when the page itself unmounts, not on every file switch.
+    // Models are disposed on unmount, not on file switch.
     useEffect(() => {
         return () => {
             modelsRef.current.forEach(({model, subscription}) => {
@@ -65,13 +58,8 @@ export function useOpenScripts(editor: monaco.editor.IStandaloneCodeEditor | nul
             const key = nodeKey(root, path);
             let open = modelsRef.current.get(key);
             if (!open) {
-                // A blank placeholder attaches immediately so switching feels
-                // instant; the real content swaps in once the read resolves.
-                // A real URI (rather than a bare language id) is what lets
-                // Monaco pick the right language from the extension itself —
-                // "lua" for a script, "json" for a config file, plain text
-                // for anything it doesn't recognize — instead of this hook
-                // having to maintain its own extension-to-language table.
+                // A blank placeholder until the read resolves. The URI lets Monaco pick the
+                // language from the extension.
                 const model = monaco.editor.createModel("", undefined, monaco.Uri.parse(`inmemory://${root}/${path}`));
                 const subscription = model.onDidChangeContent(() => {
                     setDirty((prev) => new Set(prev).add(key));
@@ -83,8 +71,7 @@ export function useOpenScripts(editor: monaco.editor.IStandaloneCodeEditor | nul
                 const read = root === "local" ? readLocalFile(path) : readVehicleFile(path);
                 read
                     .then((content) => {
-                        // Discarded if `forget` already replaced this entry
-                        // (e.g. the file was deleted) before the read landed.
+                        // `forget` may have replaced this entry before the read landed.
                         if (modelsRef.current.get(key) !== opened) return;
                         opened.model.setValue(content);
                         setDirty((prev) => {
@@ -124,18 +111,13 @@ export function useOpenScripts(editor: monaco.editor.IStandaloneCodeEditor | nul
         }
     }, [selected]);
 
-    // Kept current via a ref rather than in `addAction`'s dependency array —
-    // the action is registered once per editor instance, so the callback it
-    // invokes has to reach today's `save` some other way.
+    // A ref because the action is registered once per editor.
     const saveRef = useRef(save);
     saveRef.current = save;
 
     useEffect(() => {
         if (!editor) return;
-        // `addAction`, not `addCommand` — this app has no toolbar Save
-        // button, so Ctrl+S is not the only way in: this also puts "Save"
-        // into Monaco's own right-click menu, which is the closest thing to
-        // a blur-to-save gesture an editor like this has.
+        // `addAction` also puts "Save" in Monaco's right-click menu; there's no toolbar button.
         const action = editor.addAction({
             id: "aetherius.save",
             label: "Save",

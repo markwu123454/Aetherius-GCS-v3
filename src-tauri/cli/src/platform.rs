@@ -1,7 +1,3 @@
-//! The few things the CLI needs from the OS: its parent processes (shown in
-//! the panel), the local UTC offset (so replies show local times), and
-//! Ctrl+C handling for streaming commands.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -59,7 +55,7 @@ mod imp {
         unsafe {
             let mut info: TIME_ZONE_INFORMATION = std::mem::zeroed();
             let mode = GetTimeZoneInformation(&mut info);
-            // TIME_ZONE_ID_DAYLIGHT = 2: the daylight bias applies right now.
+            // TIME_ZONE_ID_DAYLIGHT
             let bias = info.Bias + if mode == 2 { info.DaylightBias } else { info.StandardBias };
             -bias
         }
@@ -92,7 +88,6 @@ mod imp {
 
 pub use imp::{catch_ctrl_c, process_chain, utc_offset_minutes};
 
-/// `%APPDATA%`, where the app keeps its data folder.
 pub fn app_data_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("APPDATA").map(std::path::PathBuf::from)
 }

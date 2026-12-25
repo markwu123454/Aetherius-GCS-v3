@@ -1,12 +1,11 @@
 import {useEffect, useRef, useState} from "react";
 
-/** A horizontal reference line across the plot, labelled in the right margin. */
+/** Labelled in the right margin. */
 export interface ChartLine {
     y: number;
     label: string;
 }
 
-/** A marked point on the curve. */
 export interface ChartPoint {
     x: number;
     y: number;
@@ -31,7 +30,7 @@ const SAMPLES = 160;
 const LABEL_GAP = 14;
 const FONT = 11;
 
-/** Round tick spacing (1, 2, 2.5 or 5 × 10ⁿ) giving about `count` ticks. */
+/** Steps of 1, 2, 2.5 or 5 × 10ⁿ, giving about `count` ticks. */
 function niceTicks(lo: number, hi: number, count: number): number[] {
     const raw = (hi - lo) / count;
     if (!(raw > 0)) return [lo];
@@ -42,8 +41,7 @@ function niceTicks(lo: number, hi: number, count: number): number[] {
     return ticks;
 }
 
-/** Spreads right-margin labels so none overlap, keeping each as close to its
- * line as the others allow. */
+/** Keeps each label as close to its line as possible without overlap. */
 function spreadLabels(ys: number[]): number[] {
     const order = ys.map((y, i) => ({y, i})).sort((a, b) => a.y - b.y);
     for (let k = 1; k < order.length; k++) {
@@ -61,16 +59,7 @@ function spreadLabels(ys: number[]): number[] {
     return out;
 }
 
-/**
- * Input → PWM for one output, with reference lines for the fixed points the
- * firmware pins (spin levels, throttle limits) and a hover readout. Pure SVG:
- * one curve, a handful of lines, no charting library for it.
- *
- * The viewBox is the element's own measured width at a fixed height, so text
- * stays at its real size however wide the page is. While a resize is in
- * flight the browser scales the previous viewBox uniformly (`meet`) for a
- * frame — text shifts size slightly, nothing stretches.
- */
+/** The viewBox is the measured width, so text keeps its real size. */
 export default function MotorCurveChart({xDomain, xTicks, xLabel, formatX, yDomain, curve, lines, points}: MotorCurveChartProps) {
     const svgRef = useRef<SVGSVGElement>(null);
     const [width, setWidth] = useState(640);

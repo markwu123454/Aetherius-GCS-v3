@@ -14,9 +14,9 @@ export interface ChecklistItem {
     id: string;
     text: string;
     checked: boolean;
-    /** When this condition is true the item is automatically checked and locked. */
+    /** While true, the item is checked and locked. */
     autoCheck?: CheckCondition | null;
-    /** When this condition is true the item is automatically unchecked and locked. */
+    /** While true, the item is unchecked and locked. */
     autoUncheck?: CheckCondition | null;
 }
 

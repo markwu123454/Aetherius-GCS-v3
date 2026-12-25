@@ -1,25 +1,14 @@
-/* IBM Plex, bundled rather than served from a CDN so the desktop build works
-   offline. Latin subsets only, and only the weights actually used — the full
-   imports pull in Cyrillic, Greek and Vietnamese for every weight, which all
-   ship to disk in a packaged desktop build whether or not they are ever read. */
+/* Bundled so the app works offline. Only the Latin subsets and weights in use, since full
+   imports ship every script. */
 @import "@fontsource/ibm-plex-sans/latin-400.css";
 @import "@fontsource/ibm-plex-sans/latin-500.css";
 @import "@fontsource/ibm-plex-sans/latin-600.css";
 @import "@fontsource/ibm-plex-mono/latin-400.css";
 @import "@fontsource/ibm-plex-mono/latin-500.css";
 
-/*
- * Carbon Design System tokens, ported into Tailwind rather than pulled in as a
- * component library. Carbon's components are built for enterprise forms and are
- * far too large for the density this application needs; the tokens are the part
- * worth keeping.
- *
- * The palette values below are Carbon's published ramp. The semantic mappings
- * beneath them are the Gray 100 (dark) theme, read directly out of the
- * `@carbon/themes` package rather than transcribed from the docs.
- */
+/* Carbon tokens without its components, which are too large for this app's density. Semantic
+   values are the Gray 100 theme from `@carbon/themes`. */
 @theme {
-    /* Carbon gray ramp */
     --color-gray-10: #f4f4f4;
     --color-gray-20: #e0e0e0;
     --color-gray-30: #c6c6c6;
@@ -31,8 +20,7 @@
     --color-gray-90: #262626;
     --color-gray-100: #161616;
 
-    /* Functional colours. Dark themes use the lighter step of each pair so the
-       contrast ratio holds against a gray-100 background. */
+    /* The lighter step of each pair, for contrast on gray-100. */
     --color-blue-40: #78a9ff;
     --color-blue-50: #4589ff;
     --color-blue-60: #0f62fe;
@@ -46,10 +34,8 @@
     --color-purple-40: #be95ff;
     --color-cyan-40: #33b1ff;
 
-    /* Semantic surface / text tokens, read from `@carbon/themes` g100 rather
-       than transcribed by eye. Layer hovers are solid; background-hover is
-       deliberately an alpha wash, which is Carbon's own inconsistency, not a
-       simplification made here. */
+    /* background-hover is an alpha wash while layer hovers are solid; that's Carbon's own
+       inconsistency. */
     --color-background: #161616;
     --color-background-hover: rgba(141, 141, 141, 0.16);
     --color-layer-01: #262626;
@@ -57,9 +43,8 @@
     --color-layer-02: #393939;
     --color-layer-hover-02: #474747;
     --color-layer-accent: #393939;
-    /* borderSubtle01. The #393939 that reads as "subtle" by eye is
-       borderSubtle00, which Carbon reserves for borders on the base
-       background rather than on a layer. */
+    /* borderSubtle01. Carbon reserves borderSubtle00 (#393939) for borders on the base
+       background. */
     --color-border-subtle: #525252;
     --color-border-subtle-base: #393939;
     --color-border-strong: #6f6f6f;
@@ -69,11 +54,10 @@
     --color-text-disabled: rgba(244, 244, 244, 0.25);
     --color-text-on-color: #ffffff;
     --color-focus: #ffffff;
-    /* Carbon's g100 modal scrim — gray-100 at 50%, not an invented value. */
+    /* Carbon's g100 modal scrim. */
     --color-overlay: rgba(22, 22, 22, 0.5);
 
-    /* State colours. Reserved for vehicle health — nothing decorative uses
-       these, so nothing competes with them for attention. */
+    /* Reserved for vehicle health; never decorative. */
     --color-state-ok: #42be65;
     --color-state-warn: #f1c21b;
     --color-state-danger: #fa4d56;
@@ -81,20 +65,11 @@
     --color-state-unknown: #6f6f6f;
 
     --font-sans: "IBM Plex Sans", system-ui, sans-serif;
-    /* Telemetry numerals live in Plex Mono so digits keep a fixed width and
-       values stop jittering as they update. */
+    /* Monospaced so values don't jitter as they update. */
     --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
-    /*
-     * Type. The three larger steps are Carbon's own (label-01, body-compact-01)
-     * including their letter-spacing, which Carbon widens as size drops.
-     *
-     * `micro` extends the ramp one step below Carbon's floor of 12px. Carbon's
-     * scale is 12/14/16/18/20/24/28/32/36/42 — every step even, and spaced by 2
-     * at the bottom — so 10px is where the ramp goes next rather than a value
-     * chosen to fit. 8px would skip a step and is too small to glance at on a
-     * safety-critical strip. Its 16px line height keeps it on the 8px grid.
-     */
+    /* Carbon's type steps, including letter-spacing. `micro` (10px) extends the ramp below
+       Carbon's 12px floor. */
     --text-micro: 0.625rem;
     --text-micro--line-height: 1rem;
     --text-micro--letter-spacing: 0.4px;
@@ -108,16 +83,13 @@
     --text-heading--line-height: 1.125rem;
     --text-heading--letter-spacing: 0.16px;
 
-    /* Carbon is square. There is no corner radius token on purpose — rounding
-       anything here would read as foreign against the rest of the system. */
-    /* Carbon's control height ramp. `sm` is the density this application wants
-       almost everywhere; the larger steps exist so forms have somewhere to go. */
+    /* Carbon is square, so there's deliberately no corner radius token. */
+    /* `sm` suits this app almost everywhere; larger steps are for forms. */
     --spacing-control-sm: 32px;
     --spacing-control-md: 40px;
     --spacing-control-lg: 48px;
 
-    /* Elevation. Carbon keeps overlay shadows tight and low-contrast rather
-       than the large diffuse glow Tailwind's defaults produce. */
+    /* Tighter and lower-contrast than Tailwind's defaults. */
     --shadow-overlay: 0 2px 6px rgba(0, 0, 0, 0.3);
     --shadow-window: 0 4px 12px rgba(0, 0, 0, 0.4);
 
@@ -125,17 +97,15 @@
     --ease-expressive: cubic-bezier(0.4, 0.14, 0.3, 1);
 }
 
-/* Carbon's focus treatment: a 2px ring in pure white rather than a glow. */
+/* Carbon's focus ring: 2px white, no glow. */
 @layer base {
     :focus-visible {
         outline: 2px solid var(--color-focus);
         outline-offset: -2px;
     }
 
-    /* Dark scrollbar — webkit (Chrome, Edge, Safari) and Firefox.
-       `color-scheme` tells the webview the app is dark, so native popups
-       draw dark too: without it a <select>'s option list kept Windows' light
-       background while inheriting the app's light text, and read as blank. */
+    /* `color-scheme` makes native popups dark; without it a <select>'s options were light text
+       on a light background. */
     html {
         color-scheme: dark;
         scrollbar-color: var(--color-border-strong) var(--color-layer-01);

@@ -12,46 +12,28 @@ export const TONE_TEXT: Record<Tone, string> = {
 
 interface StatusChipProps {
     label: string;
-    /** Shown when there is room. */
     value: string;
-    /** Shown when the application menu is taking up the row. */
+    /** Shown when the application menu takes up the row. */
     compactValue?: string;
     compact?: boolean;
     tone?: Tone;
     /**
-     * A reading with no recent packet behind it. Frozen telemetry that still
-     * looks live is the most dangerous thing a status strip can do, so stale
-     * values are rendered unmistakably differently rather than just dimmed.
+     * No recent packet. Rendered unmistakably differently, since frozen telemetry that looks
+     * live is dangerous.
      */
     stale?: boolean;
-    /**
-     * Age in seconds of the last packet, shown beside a stale value. Only
-     * meaningful once something has actually arrived — while a link has never
-     * carried data there is no age to report, and showing one would be
-     * measuring against the epoch rather than against a real packet.
-     */
+    /** Seconds since the last packet; null if none ever arrived. */
     staleFor?: number | null;
-    /**
-     * Nothing has been reported for this reading. Distinct from stale: stale
-     * means "this was true and may no longer be", unknown means "this was
-     * never known". Neither is allowed to look like a live value.
-     */
+    /** Never reported, as opposed to stale, which was true once. */
     unknown?: boolean;
     /**
-     * The silence has gone on long enough to stop being ordinary. Only the age
-     * changes weight — the reading itself is equally untrustworthy either way,
-     * so escalating it too would be saying something the data does not support.
+     * The silence is no longer ordinary. Only the age is emphasised; the reading is equally
+     * untrustworthy either way.
      */
     severe?: boolean;
     onClick?: () => void;
-    /** Set when `dropdown` is provided, so the trigger reports its own state. */
     expanded?: boolean;
-    /**
-     * Rendered absolutely-positioned below the chip, e.g. by `ArmControl` or
-     * `ModeControl`. Turns the chip from a plain reading into a dropdown
-     * trigger without every other `StatusChip` caller needing to know about
-     * dropdowns at all.
-     */
+    /** Rendered below the chip, which becomes its trigger. */
     dropdown?: ReactNode;
 }
 

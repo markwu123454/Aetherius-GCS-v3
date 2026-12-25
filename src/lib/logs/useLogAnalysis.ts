@@ -17,33 +17,27 @@ export interface AnalysisRow {
     messageType: string;
     field: string;
     label: string;
-    /** `"boolean"` draws solid held-value segments colored red (false) /
-     * green (true) — a real 0-or-nonzero field, unlike `"state"`'s
-     * many-valued held segments (Mode), which a red/green split wouldn't
-     * mean anything for. `"line"` draws a continuous autoscaled line —
-     * everything a row is added for beyond the pinned defaults. */
+    /**
+     * `"boolean"` colors held segments red (false) / green (true); `"state"` is for many-valued
+     * fields such as Mode; `"line"` autoscales.
+     */
     kind: "line" | "state" | "boolean";
     visible: boolean;
-    /** Pixels — adjustable via the row's own resize handle. */
+    /** Pixels. */
     height: number;
 }
 
 const DEFAULT_ROW_HEIGHT = 48;
 const MIN_ROW_HEIGHT = 28;
 const MAX_ROW_HEIGHT = 320;
-/** How long to wait after the last rows/zoom change before writing the
- * sidecar `.json` — settling on a value rather than writing on every single
- * drag/resize/pan tick, which would otherwise mean a disk write per
- * animation frame while resizing or scrubbing the overview bar. */
+/** Avoids a disk write per frame while resizing or scrubbing. */
 const SAVE_DEBOUNCE_MS = 800;
 
 function rowId(messageType: string, field: string): string {
     return `${messageType}.${field}`;
 }
 
-/** The rows with a custom (non-`Type.Field`) label and non-`"line"`
- * rendering — everything else is a generic line row labeled by its own
- * message type and field. */
+/** Everything else is a `"line"` row labeled `Type.Field`. */
 const CUSTOM_ROWS: Record<string, {label: string; kind: "state" | "boolean"}> = {
     [rowId("ARM", "ArmState")]: {label: "Arm state", kind: "boolean"},
     [rowId("MODE", "Mode")]: {label: "Mode", kind: "state"},
@@ -57,13 +51,7 @@ function kindFor(messageType: string, field: string): "line" | "state" | "boolea
     return CUSTOM_ROWS[rowId(messageType, field)]?.kind ?? "line";
 }
 
-/** Rows present the moment a log opens and nothing was saved for it yet —
- * Arm state and Mode give context for everything else on the timeline, so
- * they're pinned at the top by default rather than something the user has
- * to know to add. Still ordinary rows after that: hideable/removable/
- * resizable/reorderable like any other. Silently skipped if the log
- * doesn't have that message type at all (a very old firmware, or a log
- * trimmed to exclude it). */
+/** Arm state and Mode give context for everything else. Skipped if the log lacks them. */
 function defaultRows(summary: LogSummary): AnalysisRow[] {
     const rows: AnalysisRow[] = [];
     for (const id of ["ARM.ArmState", "MODE.Mode"]) {
@@ -95,10 +83,7 @@ function rowsFromSaved(state: AnalysisFileState): AnalysisRow[] {
     }));
 }
 
-/** Roughly a wide row's pixel width — asking the backend to decimate to
- * more points than a row can actually render would just move the same
- * rendering cost from "draw every sample" to "draw every decimated
- * sample," without changing what's visible. */
+/** About a wide row's pixel width. */
 const MAX_POINTS_PER_ROW = 1200;
 
 export interface VisibleRange {
@@ -106,24 +91,12 @@ export interface VisibleRange {
     endUs: number;
 }
 
-/**
- * Drives the Log Analysis page: opens a log (restoring saved row layout
- * and zoom from its `.json` sidecar if there is one — see
- * `logs/analysis.rs`), tracks which rows are on the timeline and the
- * current zoom/pan window, and fetches each visible row's data from the
- * backend whenever what's needed changes. Series requests are grouped by
- * message type so e.g. two `RCIN` channel rows share one backend call
- * instead of one each. Row layout changes are saved back to the sidecar,
- * debounced, so reopening the same log later picks up where you left off.
- */
+/** Series requests are grouped by message type, so rows from the same type share one call. */
 export function useLogAnalysis(path: string | null) {
     const [summary, setSummary] = useState<LogSummary | null>(null);
     const [opening, setOpening] = useState(false);
     const [openError, setOpenError] = useState<string | null>(null);
-    // Guards the auto-save effect below from firing on the initial
-    // `defaultRows()` placeholder that's set before a saved sidecar (if
-    // any) has finished loading — without this, a slow disk read could
-    // race a save that clobbers the very state it was about to restore.
+    // Keeps auto-save from overwriting the sidecar with defaults before it has loaded.
     const [hydrated, setHydrated] = useState(false);
 
     const [rows, setRows] = useState<AnalysisRow[]>([]);
@@ -133,9 +106,6 @@ export function useLogAnalysis(path: string | null) {
     const [visibleRange, setVisibleRange] = useState<VisibleRange | null>(null);
     const [playheadUs, setPlayheadUs] = useState(0);
 
-    // (Re-)opens the log whenever `path` changes, resetting every derived
-    // piece of state — a different file means a different timeline, not a
-    // continuation of the last one's rows/zoom/playhead.
     useEffect(() => {
         setSummary(null);
         setRows([]);
@@ -179,9 +149,6 @@ export function useLogAnalysis(path: string | null) {
         };
     }, [path]);
 
-    // Refetches every visible row's series whenever the row set or the
-    // visible window changes. Hidden rows are skipped entirely — no point
-    // fetching data nobody's looking at.
     useEffect(() => {
         if (!path || !visibleRange) {
             return;
@@ -211,24 +178,16 @@ export function useLogAnalysis(path: string | null) {
                 if (!cancelled) setSeriesByType(new Map(results));
             })
             .catch(() => {
-                // A failed fetch leaves rows with stale/empty data rather
-                // than taking the whole page down — nothing draws for them
-                // until the next successful fetch.
+                // Keep the old data; the next successful fetch replaces it.
             });
         return () => {
             cancelled = true;
         };
-        // `rows` includes label/kind/height churn that doesn't affect what's
-        // fetched — the effect body only reacts to messageType/field/
-        // visible, but re-deriving `byType` is cheap enough that filtering
-        // the dependency array itself isn't worth the complexity.
+        // `rows` also changes for label/height, but re-deriving `byType` is cheap.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [path, rows, visibleRange]);
 
-    // Console row: fetched once per log rather than on every window change
-    // — event lists aren't decimated (see `getLogTextEvents`), so there's
-    // no extra resolution to gain by re-fetching as the window moves.
-    // Filtering to the visible range happens client-side at render time.
+    // Not decimated, so fetched once per log and filtered to the visible range at render.
     useEffect(() => {
         if (!path || !summary || !summary.messageTypes.some((m) => m.name === "MSG")) {
             return;
@@ -244,9 +203,6 @@ export function useLogAnalysis(path: string | null) {
         };
     }, [path, summary]);
 
-    // Saves row layout + zoom back to the sidecar, debounced so a drag
-    // (resize, reorder, or the overview bar's pan/zoom) writes once after
-    // it settles rather than on every intermediate tick.
     useEffect(() => {
         if (!path || !hydrated || !visibleRange) {
             return;
@@ -289,20 +245,13 @@ export function useLogAnalysis(path: string | null) {
         );
     }, []);
 
-    /** Scales every row's height by `factor` at once, each clamped
-     * independently — the DAW/video-editor "vertical zoom" gesture (all
-     * tracks grow or shrink together, proportionally to their current
-     * size, rather than resetting to one uniform height). A row already
-     * pinned at the min/max clamp stops scaling before the others do,
-     * same as time-zoom clamping at the log's own bounds. */
+    /** Proportional; rows at the min/max clamp stop scaling first. */
     const resizeAllRows = useCallback((factor: number) => {
         setRows((prev) =>
             prev.map((r) => ({...r, height: Math.min(MAX_ROW_HEIGHT, Math.max(MIN_ROW_HEIGHT, Math.round(r.height * factor)))})),
         );
     }, []);
 
-    /** Moves the row with id `activeId` to the position currently held by
-     * `overId` — the shape dnd-kit's `onDragEnd` hands back directly. */
     const reorderRows = useCallback((activeId: string, overId: string) => {
         setRows((prev) => {
             const fromIndex = prev.findIndex((r) => r.id === activeId);
@@ -314,9 +263,7 @@ export function useLogAnalysis(path: string | null) {
         });
     }, []);
 
-    // Zooms around `centerUs` by `factor` (<1 zooms in, >1 zooms out),
-    // clamped to the log's own full range — panning/zooming out into empty
-    // space beyond what was actually recorded isn't useful.
+    // <1 zooms in, >1 zooms out; clamped to the log's range.
     const zoom = useCallback(
         (factor: number, centerUs: number) => {
             setVisibleRange((prev) => {

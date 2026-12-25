@@ -2,19 +2,14 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import type {RallyPointDraft} from "./rally.ts";
 import {downloadRally, uploadRally} from "./rallyCommands.ts";
 
-/** How long the upload button shows "Uploaded" before reverting — matches
- * `geofence/useFence.ts`. */
 const UPLOAD_SUCCESS_DISPLAY_MS = 2000;
 
-/** Default transit/loiter altitude for a point placed by clicking the map,
- * meters relative to home — a reasonable starting guess, always editable
- * afterward. */
+/** Meters above home, for points placed by clicking the map. */
 const DEFAULT_ALT_M = 50;
 
 export interface RallyApi {
     points: RallyPointDraft[];
     selectedId: number | null;
-    /** Places a new point at the given position and selects it. */
     addPoint: (lat: number, lon: number) => void;
     removePoint: (pointId: number) => void;
     selectPoint: (pointId: number) => void;
@@ -45,9 +40,7 @@ export function useRally(): RallyApi {
     const [downloading, setDownloading] = useState(false);
     const [downloadError, setDownloadError] = useState<string | null>(null);
 
-    // Same reasoning as `useFence`'s `selectedIdRef`: `download` selects the
-    // first loaded point immediately after replacing the whole list, in the
-    // same tick — a plain state read there would still see the old value.
+    // Updated synchronously: `download` selects a point in the same tick it replaces the list.
     const selectedIdRef = useRef<number | null>(null);
     const applySelectedId = useCallback((id: number | null) => {
         selectedIdRef.current = id;

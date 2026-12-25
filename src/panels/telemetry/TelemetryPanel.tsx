@@ -1,25 +1,9 @@
 /**
- * Telemetry panel — every live reading, grouped into four system cards:
- * Link & health, Power, Flight, Navigation.
+ * Readings in four cards. A header shows the worst tone and, if there's a problem, what it is,
+ * so collapsed cards still say what's wrong. Only warn/danger is colored.
  *
- * Each card's header carries a status square (the worst tone among the
- * readings in it that have a health judgment at all — Flight has none, so
- * it never gets one) and a one-line summary. The summary is the card's
- * worst problem while it has one, so a collapsed card still says what's
- * wrong, and its usual headline values otherwise.
- *
- * Values are plain text unless they need attention: only warn/danger is
- * colored, so color on this panel always means "look here".
- *
- * Layout by dock position (see `area` prop):
- *
- * Side dock: cards stacked, worst first — a card with a problem rises above
- * the healthy ones so it's at the top of a scrolled column. Each card
- * collapses from its header; which ones are collapsed is remembered.
- *
- * Bottom dock: the four cards side by side in a fixed order. They're all in
- * view at once there, so reordering would only move things around under the
- * operator's eye without showing anything that wasn't already visible.
+ * Side dock: stacked and collapsible, worst first. Bottom dock: side by side in a fixed order,
+ * since all are in view.
  */
 
 import {useEffect, useState} from "react";
@@ -56,7 +40,7 @@ function batteryTone(percent: number): Tone {
     return "ok";
 }
 
-/** Same rule as the top bar's GPS chip, so the two never disagree. */
+/** Same rule as the top bar's GPS chip. */
 function fixTone(fix: FixType): Tone {
     if (fix === "none") return "danger";
     if (fix === "2d") return "warn";
@@ -103,15 +87,13 @@ const BAR_BG: Partial<Record<Tone, string>> = {warn: "bg-state-warn", danger: "b
 
 interface Reading {
     label: string;
-    /** Number (or word) as shown, without its unit — the unit is drawn
-     * smaller beside it. `DASH` while nothing has arrived. */
+    /** Without its unit, or `DASH` while nothing has arrived. */
     value: string;
     unit?: string;
-    /** Only on readings with a health judgment; what the card's status
-     * square and summary are worked out from. */
+    /** Only on readings with a health judgment; drives the card's status and summary. */
     tone?: Tone;
     spark?: {values: number[]; tones: Tone[]; minRange: number};
-    /** Takes a full row — for a value too long to share one. */
+    /** Takes a full row. */
     wide?: boolean;
 }
 
@@ -121,9 +103,9 @@ interface Card {
     id: CardId;
     title: string;
     readings: Reading[];
-    /** The header's summary while nothing in the card needs attention. */
+    /** Shown while nothing in the card needs attention. */
     summary: string;
-    /** Battery charge bar under the header — Power's only. */
+    /** Battery charge; Power only. */
     bar?: {percent: number; tone: Tone};
 }
 
@@ -142,7 +124,7 @@ function cardSummary(card: Card): {text: string; tone: Tone | undefined} {
         : {text: card.summary, tone: undefined};
 }
 
-/** A converted, rounded value split from its unit, or `DASH` for none. */
+/** `DASH` for none. */
 function measure(raw: number | null | undefined, def: {suffix: string; decimals: number}, convert: (n: number) => number) {
     return raw == null ? {value: DASH} : {value: convert(raw).toFixed(def.decimals), unit: def.suffix};
 }
@@ -194,8 +176,7 @@ function ModeArmedRow({mode, armed, armedFor, prearmPass, unknown, stale, staleF
 }
 
 function ReadingCell({reading, sparklines}: {reading: Reading; sparklines: boolean}) {
-    // History keeps sampling the zeroed placeholder state while nothing is
-    // connected, so a trend is only drawn beside a value that's actually live.
+    // History samples zeroes while disconnected, so only draw a trend beside a live value.
     const spark = sparklines && reading.value !== DASH && reading.spark && reading.spark.values.length >= 2 ? reading.spark : null;
     return (
         <div className={`flex min-w-0 flex-col ${reading.wide ? "col-span-full" : ""}`}>
@@ -226,13 +207,12 @@ function SystemCard({card, unknown, sparklines, collapsed, onToggle}: {
     card: Card;
     unknown: boolean;
     sparklines: boolean;
-    /** `undefined` where the card can't collapse at all (the bottom dock). */
+    /** `undefined` where the card can't collapse (the bottom dock). */
     collapsed?: boolean;
     onToggle?: () => void;
 }) {
     const tone = unknown ? undefined : cardTone(card);
-    // Blank rather than a dash with nothing connected: a lone "—" beside the
-    // chevron read as a second header control.
+    // Blank, since a lone "—" beside the chevron looked like a second control.
     const summary = unknown ? {text: "", tone: undefined} : cardSummary(card);
     const open = collapsed !== true;
 
@@ -247,9 +227,8 @@ function SystemCard({card, unknown, sparklines, collapsed, onToggle}: {
     );
 
     return (
-        // `shrink-0` keeps a stacked card at its full height so the column
-        // scrolls instead; `min-h-0` lets a bottom-dock card fit its grid row
-        // and scroll its own body. Each only bites in its own layout.
+        // `shrink-0` makes stacked cards scroll the column; `min-h-0` makes bottom-dock cards
+        // scroll their own body.
         <section className="flex min-h-0 min-w-0 shrink-0 flex-col bg-layer-01">
             {onToggle ? (
                 <button
@@ -265,9 +244,8 @@ function SystemCard({card, unknown, sparklines, collapsed, onToggle}: {
                 <div className="flex h-7 shrink-0 items-center gap-2 px-3">{headerContent}</div>
             )}
             {open && (
-                // Spacing is as tight as it is so the tallest card (Link &
-                // health, four rows) still fits a default-height bottom dock
-                // without scrolling.
+                // Tight, so the tallest card fits a default-height bottom dock without
+                // scrolling.
                 <div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-3 pb-2">
                     {card.bar && (
                         <div className="h-1 w-full shrink-0 bg-layer-02">
@@ -302,7 +280,7 @@ export default function TelemetryPanel({area}: {area: PanelArea}) {
         try {
             localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed));
         } catch {
-            // Not remembering which cards were collapsed is not worth failing over.
+            // Losing the collapsed state isn't worth failing over.
         }
     }, [collapsed]);
     const toggle = (id: CardId) =>
@@ -324,9 +302,7 @@ export default function TelemetryPanel({area}: {area: PanelArea}) {
     const {battery, gps, link, ekf, power, nav, wind, position} = vehicle;
     const homeDistance = position && vehicle.home ? distanceMeters(position, vehicle.home) : null;
 
-    // Fields that default to zero rather than null before any packet (battery,
-    // GPS, link, EKF) read as "—" until something has actually arrived, rather
-    // than as a real zero.
+    // Some fields default to zero rather than null before any packet.
     const known = <T,>(value: T): T | null => (unknown ? null : value);
     const text = (value: string | null) => value ?? DASH;
     const judged = (tone: Tone): Tone | undefined => (unknown ? undefined : tone);
@@ -423,8 +399,7 @@ export default function TelemetryPanel({area}: {area: PanelArea}) {
     const cards = [health, powerCard, flight, navigation];
     const horizontal = area === "bottom";
 
-    // Stable sort: ties keep the order above, so with nothing wrong the side
-    // dock reads the same as the bottom dock.
+    // Stable, so with nothing wrong the order matches the bottom dock.
     const ordered = horizontal || unknown
         ? cards
         : [...cards].sort((a, b) => SEVERITY[cardTone(b) ?? "neutral"] - SEVERITY[cardTone(a) ?? "neutral"]);

@@ -1,6 +1,5 @@
-//! `script ls / pull / push / push --watch / rm / restart`. Paths are
-//! relative to `APM/scripts` on the vehicle's SD card, which is as far as
-//! the app's MAVLink FTP client reaches.
+//! Paths are relative to `APM/scripts` on the SD card, which is as far as the app's MAVLink FTP
+//! client reaches.
 
 use std::{collections::HashMap, time::Duration};
 
@@ -22,11 +21,9 @@ use crate::{commands, link::LinkState, scripting};
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 /// `SCRIPTING_CMD_STOP_AND_RESTART`.
 const SCRIPTING_RESTART: f32 = 3.0;
-/// Longest script text sent to the panel for a diff.
 const MAX_DIFF_TEXT: usize = 64 * 1024;
 
-/// `APM/scripts/foo.lua`, `/APM/scripts/foo.lua` and `foo.lua` all mean
-/// `foo.lua` under the scripts folder.
+/// `APM/scripts/foo.lua`, `/APM/scripts/foo.lua` and `foo.lua` are all `foo.lua`.
 fn relative(raw: &str) -> String {
     let path = raw.trim().replace('\\', "/");
     let path = path.trim_start_matches('/');
@@ -91,8 +88,7 @@ pub async fn pull(ctx: &Ctx) -> CliResult {
     Ok(json!({"remote": shown(&path), "local": ctx.str("local"), "bytes": bytes.len(), "contentBase64": B64.encode(&bytes)}))
 }
 
-/// Restarts scripting and collects Lua errors for `wait`. Returns
-/// `(restarted, reboot_needed, lua_errors)`.
+/// Returns `(restarted, reboot_needed, lua_errors)`.
 async fn restart_scripting(ctx: &Ctx, wait: Duration) -> (bool, bool, Vec<String>) {
     let Some(target) = *ctx.app.state::<LinkState>().target.lock().unwrap_or_else(|e| e.into_inner()) else {
         return (false, true, Vec::new());
@@ -212,7 +208,6 @@ impl Session {
     }
 }
 
-/// What the settings say about a push right now, without asking.
 fn push_policy(ctx: &Ctx) -> Policy {
     let p = ctx.app.state::<CliState>().settings().permissions;
     if ctx.armed() {

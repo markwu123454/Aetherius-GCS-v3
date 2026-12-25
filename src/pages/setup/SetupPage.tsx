@@ -10,15 +10,17 @@ import MotorTestPanel from "./MotorTestPanel.tsx";
 import MotorsSetupPanel from "./MotorsSetupPanel.tsx";
 import FailsafeSetupPanel from "./FailsafeSetupPanel.tsx";
 import LoggingSetupPanel from "./LoggingSetupPanel.tsx";
+import PlacementSetupPanel from "./PlacementSetupPanel.tsx";
 
 interface SetupItem {
-    id: "frame" | "servo" | "motors" | "trim" | "motorTest" | "failsafe" | "logging";
+    id: "frame" | "placement" | "servo" | "motors" | "trim" | "motorTest" | "failsafe" | "logging";
     label: string;
 }
 
-/** Every tab, since with no vehicle there's no vehicle type to narrow them by. */
+/** Every tab, since there's no vehicle type to narrow them by. */
 const OFFLINE_ITEMS: SetupItem[] = [
     {id: "frame", label: "Frame"},
+    {id: "placement", label: "Placement"},
     {id: "servo", label: "Servo"},
     {id: "motors", label: "Motors"},
     {id: "trim", label: "Trim"},
@@ -46,19 +48,7 @@ function SidebarRow({item, active, disabled = false, onSelect}: {item: SetupItem
     );
 }
 
-/**
- * Friendly forms over one specific param family — Frame, Servo, Motors,
- * Trim, and Failsafe — distinct from `ParametersPage` (raw access to
- * everything) and `CalibrationPage` (sensor procedures with a live-value
- * wizard). Motor Test is the one tab here that isn't a plain read/set of
- * named params — it sends a live `MAV_CMD_DO_MOTOR_TEST` — but it belongs
- * next to Frame/Servo rather than in `CalibrationPage` since it's verifying
- * the wiring those two tabs configure, not calibrating a sensor.
- *
- * With no vehicle, Frame stays open as a reference (see `FrameSetupPanel`)
- * for wiring a powered-off vehicle; every other tab reads or writes the
- * vehicle itself, so they stay in the list, disabled, until it's back.
- */
+/** Without a vehicle, only Frame stays enabled, as a wiring reference. */
 export default function SetupPage() {
     const connection = useConnection();
     const vehicle = useVehicle();
@@ -70,6 +60,7 @@ export default function SetupPage() {
         if (vehicle.vehicleKind === "multirotor") {
             list.push({id: "frame", label: "Frame"});
         }
+        list.push({id: "placement", label: "Placement"});
         list.push({id: "servo", label: "Servo"});
         list.push({id: "motors", label: "Motors"});
         list.push({id: "trim", label: "Trim"});
@@ -126,6 +117,8 @@ export default function SetupPage() {
             <div className="min-h-0 flex-1 overflow-auto p-6">
                 {selectedId === "frame" ? (
                     <FrameSetupPanel live={live.values} onSet={live.setParam}/>
+                ) : selectedId === "placement" ? (
+                    <PlacementSetupPanel live={live.values} onSet={live.setParam} firmware={firmware}/>
                 ) : selectedId === "servo" ? (
                     <ServoSetupPanel live={live.values} onSet={live.setParam} firmware={firmware} onOpenMotors={() => setSelectedId("motors")}/>
                 ) : selectedId === "motors" ? (

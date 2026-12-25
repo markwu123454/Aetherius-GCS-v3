@@ -70,7 +70,6 @@ export default function RallyPage() {
             </div>
             <div className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-border-subtle bg-layer-01">
 
-                {/* Toolbar */}
                 <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5">
                     <button
                         type="button"
@@ -100,7 +99,6 @@ export default function RallyPage() {
                     </button>
                 </div>
 
-                {/* Errors */}
                 {(fileError || rally.uploadError || rally.downloadError) && (
                     <div className="shrink-0 border-b border-border-subtle bg-layer-02 px-3 py-1.5 text-label">
                         {fileError && <div className="text-state-danger">{fileError}</div>}
@@ -116,7 +114,6 @@ export default function RallyPage() {
                     point again to remove it.
                 </div>
 
-                {/* Point list */}
                 {rally.points.length === 0 ? (
                     <div className="border-b border-border-subtle px-2 py-2 text-micro text-text-disabled">
                         No rally points yet
@@ -167,10 +164,8 @@ export default function RallyPage() {
                     </div>
                 )}
 
-                {/* Spacer */}
                 <div className="min-h-0 flex-1"/>
 
-                {/* Upload / Clear */}
                 <div className="flex shrink-0 flex-col gap-2 border-t border-border-subtle p-3">
                     <button
                         type="button"

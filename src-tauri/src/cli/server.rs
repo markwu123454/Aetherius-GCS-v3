@@ -1,6 +1,4 @@
-//! The TCP listener: one thread accepting on 127.0.0.1, one thread per
-//! connection. Each connection is one request (see `protocol.rs` in the
-//! `aetherius-cli` crate for the line format).
+//! One thread accepts on 127.0.0.1, plus one per connection; each connection is one request.
 
 use std::{
     hash::{BuildHasher, Hasher},
@@ -39,9 +37,8 @@ impl ServerHandle {
     }
 }
 
-/// 128 bits from SipHash under the process's random keys — not a CSPRNG,
-/// but unpredictable to anything that can't already read this process's
-/// memory, which is all a token on 127.0.0.1 needs.
+/// SipHash under the process's random keys: not a CSPRNG, but unpredictable without reading
+/// this process's memory, which is enough on 127.0.0.1.
 fn new_token() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0) as u64;
     (0..2u64)

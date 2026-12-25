@@ -30,7 +30,6 @@ const RELATIONS_BY_VEHICLE: Record<VehicleFirmware, GroupRelation[]> = {
     ArduPlane: ARDUPLANE_GROUP_RELATIONS,
 };
 
-/** A flag badge next to a parameter's name — each only appears when true. */
 function flagsOf(param: ParamDef): {label: string; title: string}[] {
     const flags: {label: string; title: string}[] = [];
     if (param.user === "Advanced") {
@@ -71,8 +70,6 @@ export function FlagBadges({param}: {param: ParamDef}) {
     );
 }
 
-/** Wraps every occurrence of `query` inside `text` in a highlight — used to
- * show which part of a param's name or human name matched the search box. */
 function HighlightMatch({text, query}: {text: string; query: string}) {
     const q = query.trim();
     if (!q) {
@@ -123,9 +120,10 @@ function OptionTable({title, options}: {title: string; options: ParamOption[]}) 
 interface GroupRowProps {
     label: string;
     count: number;
-    /** Params that belong to this row's own group, not its children — shown
-     * as a small marker when a row that also has children (so it looks, at
-     * a glance, like a plain label) is actually selectable in its own right. */
+    /**
+     * Params in this group itself, not its children. Marks a parent row as selectable in its
+     * own right.
+     */
     ownCount: number;
     depth: number;
     isActive: boolean;
@@ -155,21 +153,13 @@ function GroupRow({
     const rowLabel = (
         <span className="flex min-w-0 flex-1 items-center justify-between gap-2 pl-2">
             <span className="flex min-w-0 items-center gap-1.5">
-                {/*showOwnMarker && (
-                    <span className="shrink-0 text-state-info" aria-hidden="true">
-                        ●
-                    </span>
-                )*/}
                 <span className="truncate">{label}</span>
             </span>
             <span className="shrink-0 text-micro text-text-helper">{count}</span>
         </span>
     );
 
-    // Nothing but a toggle behind this row — the label was never a separate
-    // click target worth having, so the whole row does the one thing that's
-    // actually available instead of half of it being dead space that still
-    // lit up on hover as if it did something.
+    // The label isn't selectable, so the whole row toggles.
     if (!selectable && hasToggle) {
         return (
             <button
@@ -185,8 +175,7 @@ function GroupRow({
         );
     }
 
-    // Neither selectable nor expandable — genuinely nothing to click, so it
-    // renders with no hover state at all rather than pretend otherwise.
+    // Nothing to click, so no hover state.
     if (!selectable && !hasToggle) {
         return (
             <div
@@ -199,8 +188,7 @@ function GroupRow({
         );
     }
 
-    // Selectable, with or without its own toggle — the toggle (when present)
-    // is a separate small hit target so it expands without also selecting.
+    // The toggle is a separate hit target, so it expands without selecting.
     return (
         <div className="flex w-full items-stretch text-label whitespace-nowrap" style={{paddingLeft}}>
             {hasToggle ? (
@@ -227,11 +215,6 @@ function GroupRow({
                 ].join(" ")}
             >
                 <span className="flex min-w-0 items-center gap-1.5">
-                    {/*showOwnMarker && (
-                        <span className="shrink-0 text-state-info" aria-hidden="true">
-                            ●
-                        </span>
-                    )*/}
                     <span className="truncate">{label}</span>
                 </span>
                 <span className="shrink-0 text-micro text-text-helper">{count}</span>
@@ -248,10 +231,7 @@ interface GroupTreeRowsProps {
     onSelect: (key: string) => void;
 }
 
-/** One relation node plus, if it's open, everything under it. Past the
- * depth cap `node.flattened` is already true and its children are already a
- * flat leaf list (see `buildGroupTree`) — rendering just stops offering a
- * toggle and always shows them, rather than needing separate logic here. */
+/** Past the depth cap, `buildGroupTree` has already flattened the children, so they always show. */
 function GroupTreeRows({node, selectedKey, expandedIds, onToggle, onSelect}: GroupTreeRowsProps) {
     const hasChildren = node.children.length > 0;
     const isOpen = node.flattened || expandedIds.has(node.id);
@@ -304,14 +284,7 @@ function collectLeaves(nodes: GroupTreeNode[]): {key: string; label: string; cou
     });
 }
 
-/**
- * A hand-maintained relation registry (`groupRelations.*.ts`) nests numbered
- * instances and real parent/sub-table groups; everything the registry
- * doesn't mention falls back to a flat top-level row, same as before. While
- * filtering, hierarchy stops mattering — every matching group everywhere in
- * the tree shows as one flat list, since "where does this nest" isn't the
- * question a filter is answering.
- */
+/** Filtering shows matches as one flat list, ignoring the hierarchy. */
 function GroupList({groups, vehicle, selectedKey, onSelect}: GroupListProps) {
     const [filter, setFilter] = useState("");
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -331,10 +304,7 @@ function GroupList({groups, vehicle, selectedKey, onSelect}: GroupListProps) {
         });
     };
 
-    // Selecting a group by any route — the filter box below, or anything
-    // else that drives `selectedKey` — should reveal where it actually
-    // lives, not leave someone browsing the tree wondering which family it's
-    // hiding in.
+    // Reveals the selected group however it was selected.
     useEffect(() => {
         if (!selectedKey || selectedKey === ALL_GROUPS_KEY) {
             return;
@@ -369,8 +339,7 @@ function GroupList({groups, vehicle, selectedKey, onSelect}: GroupListProps) {
                 />
             </div>
             <div className="min-h-0 flex-1 overflow-auto">
-                {/* Pinned above the filter, since "show everything" should
-                    never itself be filtered away by a group-name search. */}
+                {/* Above the filter, so a search can't hide it. */}
                 <button
                     type="button"
                     aria-current={selectedKey === ALL_GROUPS_KEY}
@@ -426,12 +395,7 @@ interface ParamRowsProps {
     query: string;
 }
 
-/** Grid columns for the row layout — a hand-rolled `<table>` gave the
- * browser no way to skip layout for off-screen rows, and pairs badly with
- * virtualization (a `<tbody>` can't hold absolutely-positioned children).
- * Widths are close approximations of what auto table layout used to pick;
- * the "Group" column drops out entirely, same as before, when a selection
- * already implies it. */
+/** A grid rather than a `<table>`, because `<tbody>` can't hold virtualized rows. */
 const GRID_TEMPLATE_WITH_GROUP = "minmax(180px,1.3fr) 120px minmax(200px,1.6fr) 130px 90px";
 const GRID_TEMPLATE_NO_GROUP = "minmax(180px,1.3fr) minmax(200px,1.6fr) 130px 90px";
 
@@ -447,9 +411,7 @@ const ParamTableRow = forwardRef<HTMLDivElement, {
     gridTemplate: string;
     top: number;
     onSelect: () => void;
-    /** Used once, off-screen, purely to measure a real row's rendered
-     * height before the virtualizer below is ever initialized — see the
-     * comment on `ParamRows`. Not interactive and not visible. */
+    /** Rendered invisibly once to measure the row height; see `ParamRows`. */
     probe?: boolean;
 }>(function ParamTableRow({index, row, showGroup, isActive, liveEntry, query, gridTemplate, top, onSelect, probe}, ref) {
     return (
@@ -506,25 +468,9 @@ const ParamTableRow = forwardRef<HTMLDivElement, {
 });
 
 /**
- * Row-virtualized list: with the full reference sheet loaded (~1500-5000
- * parameters depending on firmware) either browsing "All" or a broad search
- * match can put thousands of matches in `rows`. `@tanstack/react-virtual`
- * drives the actual scroll-frame scheduling (a hand-rolled version of that
- * part fell behind during a fast scrollbar drag).
- *
- * The row height feeding it is measured once, from a real (but invisible)
- * row, *before* the virtualizer is ever initialized — not corrected
- * afterward. An earlier version started the virtualizer on a rough guess and
- * patched `estimateSize` once a real measurement came in, which turned out
- * not to work: the library assigns each index a size the first time it's
- * queried and never revisits it just because a later `estimateSize()` call
- * returns something different, so indices already scanned before the
- * correction landed stayed pinned to the wrong guess forever, while indices
- * discovered afterward got the corrected value — a permanent, growing split
- * that read as "drifts after dragging around a bit" once enough
- * never-before-seen rows had been scanned under the stale guess. Measuring
- * up front means `estimateSize` is only ever asked for the *correct* size,
- * for every index, from the very first call — nothing to drift.
+ * Virtualized, since there can be ~5000 rows. The row height is measured before the virtualizer
+ * starts: it keeps the first size it gets for each index, so correcting a guess later would
+ * make rows drift.
  */
 function ParamRows({rows, showGroup, selected, onSelect, live, query}: ParamRowsProps) {
     const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -537,7 +483,7 @@ function ParamRows({rows, showGroup, selected, onSelect, live, query}: ParamRows
         }
     }, [rowHeight]);
 
-    // Not virtualized until the real row height is known — see above.
+    // Empty until the row height is known.
     const virtualizer = useVirtualizer({
         count: rowHeight === null ? 0 : rows.length,
         getScrollElement: () => scrollRef.current,
@@ -545,10 +491,7 @@ function ParamRows({rows, showGroup, selected, onSelect, live, query}: ParamRows
         overscan: 12,
     });
 
-    // A freshly-selected group or a new search result set starts scrolled to
-    // the top — otherwise a scroll position from a much longer previous list
-    // can point past the end of a shorter one and render nothing until the
-    // operator manually scrolls back up.
+    // A scroll position from a longer list could be past the end of a shorter one.
     useEffect(() => {
         scrollRef.current?.scrollTo({top: 0});
     }, [rows]);
@@ -621,13 +564,8 @@ interface ParamValueInputProps {
 }
 
 /**
- * How to set this parameter's value. A documented `values`/`bitmask` param
- * defaults to its structured control (dropdown or per-bit checkboxes) since
- * that is safer than a bare number — but falls back to Manual, prefilled with
- * the real number, whenever the live value can't be faithfully represented
- * that way: an enum value the docs don't list, or a bitmask with bits set
- * beyond the documented ones. The real value is never hidden behind a control
- * that can't show it.
+ * Falls back to Manual when the live value can't be shown by the dropdown or checkboxes: an
+ * undocumented enum value or bit.
  */
 function ParamValueInput({param, liveEntry, connected, onSet}: ParamValueInputProps) {
     const structured = Boolean(param.values || param.bitmask);
@@ -684,10 +622,8 @@ function ParamValueInput({param, liveEntry, connected, onSet}: ParamValueInputPr
         try {
             const confirmed = await onSet(param.name, draft);
             setResult({ok: true, value: confirmed});
-            // Every control syncs here, not just whichever mode is currently
-            // shown — otherwise switching modes after a successful set (e.g.
-            // set via Manual, then flip to Select) would still show whatever
-            // that other control happened to be seeded with at mount.
+            // Sync every control, not just the visible one, or switching modes would show a
+            // stale value.
             const confirmedRounded = Math.round(confirmed);
             setManualValue(formatParamValue({value: confirmed, paramType: liveEntry?.paramType ?? "REAL32"}));
             if (param.values) {
@@ -903,8 +839,7 @@ function ParamDetail({match, live, connected, onSet}: ParamDetailProps) {
     );
 }
 
-/** `HEARTBEAT`'s vehicle type is the only thing that picks a reference sheet
- * — Rover/Sub/AntennaTracker report as "other" and have no sheet here. */
+/** Rover/Sub/AntennaTracker report as "other" and have no sheet. */
 function firmwareOf(kind: VehicleKind | null): VehicleFirmware | null {
     if (kind === "multirotor") {
         return "ArduCopter";
@@ -917,22 +852,12 @@ function firmwareOf(kind: VehicleKind | null): VehicleFirmware | null {
 
 const BROWSABLE_FIRMWARE: VehicleFirmware[] = ["ArduCopter", "ArduPlane"];
 
-/**
- * Names and structure come from the official ArduCopter/ArduPlane parameter
- * documentation, auto-selected from the connected vehicle's reported type;
- * values come from whatever's actually connected.
- *
- * With no vehicle the documentation is still all here, so the page stays up
- * as a reference: no values, nothing to set, and the firmware picked by hand
- * — starting from the last vehicle's.
- */
+/** Without a vehicle this is still a reference, with the firmware picked by hand. */
 export default function ParametersPage() {
     const connection = useConnection();
     const vehicleTelemetry = useVehicle();
     const connected = connection.status === "connected";
-    // `vehicleKind` is deliberately kept around after a disconnect (so other
-    // views can show it struck through), so it alone can't be trusted to mean
-    // "connected" — `connected` is checked independently wherever it matters.
+    // `vehicleKind` outlives a disconnect, so check `connected` separately.
     const [browseFirmware, setBrowseFirmware] = useState<VehicleFirmware | null>(null);
     const firmware = connected
         ? firmwareOf(vehicleTelemetry.vehicleKind)
@@ -954,7 +879,7 @@ export default function ParametersPage() {
                 defaultPath: `${firmware ?? "params"}.param`,
                 filters: [{name: "Parameter file", extensions: ["param", "txt"]}],
             });
-            if (!path) return; // user cancelled
+            if (!path) return;
             await writeTextFile(path, serializeParamFile(live.values, firmware ?? "unknown"));
         } catch (error) {
             setFileError(error instanceof Error ? error.message : String(error));
@@ -968,7 +893,7 @@ export default function ParametersPage() {
                 multiple: false,
                 filters: [{name: "Parameter file", extensions: ["param", "txt"]}],
             });
-            if (!path || Array.isArray(path)) return; // user cancelled
+            if (!path || Array.isArray(path)) return;
             const text = await readTextFile(path);
             const entries = parseParamFile(text);
             if (entries.length === 0) {
@@ -984,8 +909,7 @@ export default function ParametersPage() {
         }
     };
 
-    // A fresh sheet starts on its own vehicle-level group, and any selection
-    // from the previous firmware stops being meaningful.
+    // The previous firmware's selection no longer applies.
     useEffect(() => {
         setSelectedGroupKey(firmware);
         setSelected(null);
@@ -993,12 +917,7 @@ export default function ParametersPage() {
         setReviewing(null);
     }, [firmware]);
 
-    // Deferred so keystrokes stay instant regardless of sheet size — the
-    // input itself is bound to `query`, but the expensive filter (and the
-    // few-thousand-row table it feeds) trails a render behind on a lower
-    // priority instead of blocking on every keystroke. `isSearchStale` lets
-    // the table stay visible (dimmed) rather than blanking while it catches
-    // up.
+    // Filtering thousands of rows would block typing; the table dims while it catches up.
     const deferredQuery = useDeferredValue(query);
     const isSearchStale = query !== deferredQuery;
 
@@ -1024,14 +943,10 @@ export default function ParametersPage() {
 
     const searching = query.trim().length > 0;
     const rows = searching ? searchResults : groupRows;
-    // The Group column only earns its place when a row's group isn't already
-    // implied by the current selection.
+    // Only when the selection doesn't already imply the group.
     const showGroup = searching || selectedGroupKey === ALL_GROUPS_KEY;
 
-    // Rendered ahead of the `!connected` guard below — a link that drops
-    // mid-review shouldn't yank the diff out from under the operator, it
-    // should just leave Apply disabled (via the `connected` prop) same as
-    // any other control on this page.
+    // Before the `!connected` guard, so a link dropping mid-review doesn't discard the diff.
     if (reviewing) {
         return (
             <ParamLoadReview

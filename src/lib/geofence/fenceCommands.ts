@@ -13,8 +13,7 @@ export function uploadFence(
     });
 }
 
-// Shape the Rust side actually serializes — `radius`, not `radiusM`. Mapped
-// to the frontend's naming convention right at this boundary.
+// What Rust serializes: `radius`, not `radiusM`.
 interface RawDownloadedFence {
     polygons: {vertices: {lat: number; lon: number}[]}[];
     circles: {center: {lat: number; lon: number}; radius: number}[];

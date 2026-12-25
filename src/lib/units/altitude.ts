@@ -1,15 +1,6 @@
 /**
- * Altitude unit conversion + display, mirroring `units/speed.ts` — one
- * operator preference (`settings.altitudeUnit`) applied to every altitude
- * the backend reports (position altitude, the PFD's ALT tape). The backend
- * always speaks meters; conversion is a frontend-only presentation concern.
- *
- * Deliberately NOT applied to editable altitude fields tied to a specific
- * wire unit — the mission waypoint altitude (`Waypoint.altitude`, meters on
- * the wire), the Takeoff command's climb altitude, and `FENCE_ALT_MAX`/
- * `FENCE_ALT_MIN` (raw vehicle parameters, always meters). Same reasoning as
- * speed: no silent round-trip conversion on a value that gets sent back to
- * the vehicle.
+ * Display only. Never apply this to values sent to the vehicle (waypoint and takeoff altitude,
+ * `FENCE_ALT_MAX`/`MIN`), which stay in meters to avoid round-trip drift.
  */
 
 export type AltitudeUnit = "m" | "ft";
@@ -20,12 +11,11 @@ export interface AltitudeUnitDef {
     suffix: string;
     fromMeters: (m: number) => number;
     decimals: number;
-    /** PFD altitude tape: spacing between ticks, in this unit. */
+    /** Spacing between ticks, in this unit. */
     tapeTick: number;
-    /** PFD altitude tape: every Nth tick (by value) is major/labeled. */
+    /** Every Nth tick (by value) is labeled. */
     tapeMajorEvery: number;
-    /** PFD altitude tape: value at the top/bottom edge of the tape, in this
-     * unit — chosen per unit to land close to the original ±25 m window. */
+    /** Tape edge value in this unit, close to ±25 m. */
     tapeHalfRange: number;
     tapeTickDecimals: number;
 }

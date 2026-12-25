@@ -9,12 +9,8 @@ export interface ParamFileEntry {
 const CHANGE_TOLERANCE = 1e-6;
 
 /**
- * Serializes live parameter values as the de facto ArduPilot `.param` format
- * (`NAME,VALUE` per line) shared by Mission Planner, QGroundControl, and
- * MAVProxy — a file saved here loads cleanly in any of them, and vice versa.
- * Sorted by name and written at full precision; the rounding
- * `formatParamValue` applies for the on-screen table is lossy and wrong for
- * a file meant to be reloaded exactly.
+ * `NAME,VALUE` lines, compatible with Mission Planner, QGroundControl and MAVProxy. Full
+ * precision, since `formatParamValue` is lossy.
  */
 export function serializeParamFile(values: Map<string, LiveParamEntry>, firmware: string): string {
     const lines = [`# Aetherius GCS — ${firmware} — ${new Date().toISOString()}`];
@@ -24,12 +20,7 @@ export function serializeParamFile(values: Map<string, LiveParamEntry>, firmware
     return lines.join("\n") + "\n";
 }
 
-/**
- * Parses a `.param` file. Blank lines and `#`-prefixed comments (including a
- * Mission-Planner-style `FORMAT VERSION` line) are skipped. A malformed line
- * is skipped rather than aborting the whole parse — a hand-edited or
- * partially-corrupt file shouldn't lose the rest of a load over one bad line.
- */
+/** Skips blank lines, `#` comments and malformed lines. */
 export function parseParamFile(text: string): ParamFileEntry[] {
     const entries: ParamFileEntry[] = [];
     for (const rawLine of text.split(/\r?\n/)) {
@@ -50,9 +41,7 @@ export interface ParamDiffRow {
     name: string;
     fileValue: number;
     liveValue: number | undefined;
-    /** Documentation for this name from the connected firmware's param
-     * sheet, when available — `null` doesn't mean anything is wrong with the
-     * row, just that no flags/units can be shown for it. */
+    /** `null` if the param sheet doesn't document this name. */
     def: ParamDef | null;
     status: ParamDiffStatus;
 }
@@ -68,16 +57,8 @@ function flatParamIndex(groups: ParamGroup[]): Map<string, ParamDef> {
 }
 
 /**
- * Diffs a parsed file against the vehicle's current live values. `groups` is
- * the connected firmware's documented param sheet (`null` if it hasn't
- * loaded yet), used only to attach flags (`readOnly`/`calibration`/
- * `rebootRequired`) for display — a name missing from it still diffs fine,
- * it just shows no flags.
- *
- * "Unrecognized" means the *vehicle* never reported this name (absent from
- * `live`), not that the reference sheet doesn't document it — that's the
- * real signal that a file doesn't belong to this vehicle, e.g. a Plane file
- * loaded onto a Copter.
+ * `groups` only adds flags for display. "Unrecognized" means the vehicle never reported the
+ * name, a sign that the file belongs to another vehicle.
  */
 export function buildParamDiff(
     fileEntries: ParamFileEntry[],

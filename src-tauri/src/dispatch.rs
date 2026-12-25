@@ -12,13 +12,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{commands, fence, inspector, logs, mission, params, rally, scripting, telemetry, telemetry::VehicleSnapshot};
 
-/// How long a full-length STATUSTEXT chunk waits for a continuation before
-/// being shown standalone. ArduPilot sends split chunks back-to-back with no
-/// meaningful gap, so this only ever fires for a chunk that really was
-/// complete and simply happened to measure exactly 50 bytes — a rare false
-/// positive on the length heuristic below, worth a bounded display delay
-/// rather than losing the "same severity → probably a continuation" signal
-/// entirely.
+/// How long a full-length STATUSTEXT chunk waits for a continuation. ArduPilot sends split
+/// chunks back-to-back, so this only delays messages of exactly 50 bytes.
 const STATUSTEXT_CHUNK_TIMEOUT: Duration = Duration::from_millis(250);
 
 struct PendingStatustext {
@@ -27,32 +22,23 @@ struct PendingStatustext {
     since: Instant,
 }
 
-/// This crate's `STATUSTEXT_DATA` has no `id`/`chunk_seq` fields — the
-/// MAVLink2 extension that would let a receiver reassemble a message
-/// ArduPilot split across multiple STATUSTEXT sends because it didn't fit the
-/// 50-byte field. `pending` is the fallback: a chunk that fills the full
-/// field is held here until either a same-severity chunk continues it or the
-/// timeout above elapses.
+/// This crate's `STATUSTEXT_DATA` lacks the `id`/`chunk_seq` extension, so a chunk filling all
+/// 50 bytes is held until a same-severity chunk continues it or the timeout elapses.
 #[derive(Default)]
 pub struct DispatchState {
     pending_statustext: Mutex<Option<PendingStatustext>>,
 }
 
-/// Every inbound message type is routed here, and only here — read this top
-/// to bottom and you know exactly what happens to each MAVLink message.
+/// The only place inbound messages are routed.
 pub fn route(app: &AppHandle, snapshot: &mut VehicleSnapshot, message: &MavMessage) {
-    // Observes every message verbatim, ahead of and independent from the
-    // routing below — it owns no interpretation, so it never needs updating
-    // when a case is added or changed here.
     inspector::observe(app, message);
     flush_stale_statustext(app);
     match message {
         MavMessage::AUTOPILOT_VERSION(_) => {
             telemetry::apply(snapshot, message);
-            // The snapshot keeps the previous board's identity until this
-            // arrives, so it can't say whether a reading is fresh — this
-            // event can. ESC calibration uses it to confirm the board that
-            // comes back after a power cycle is the one it started on.
+            // The snapshot keeps the previous board's identity until this arrives; ESC
+            // calibration needs a fresh reading to confirm the same board came back after a
+            // power cycle.
             let _ = app.emit("autopilot-version", serde_json::json!({ "boardUid": snapshot.board_uid }));
             true
         }
@@ -157,17 +143,8 @@ pub fn route(app: &AppHandle, snapshot: &mut VehicleSnapshot, message: &MavMessa
     };
 }
 
-/// STATUSTEXT carries the vehicle's own log lines. `text` is a fixed 50-byte
-/// field terminated by NUL when shorter, and `to_str` handles that — it stops
-/// at the first NUL and returns an error rather than panicking on malformed
-/// UTF-8, which a noisy link can produce.
-///
-/// A chunk that fills the full 50 bytes (no NUL, so `to_str` returns exactly
-/// 50 characters) may be the first part of a longer message ArduPilot had to
-/// split — see `DispatchState`. Concatenation happens on the untrimmed text,
-/// since the split can land mid-word or mid-space and trimming each half
-/// separately would eat whatever whitespace the join actually needs; the
-/// combined message is only trimmed once, right before it's shown.
+/// `to_str` stops at the first NUL and errors on malformed UTF-8. Chunks are joined untrimmed,
+/// since a split can land on whitespace the message needs.
 fn on_statustext(app: &AppHandle, data: &STATUSTEXT_DATA) {
     let Ok(raw) = data.text.to_str() else {
         return;
@@ -181,8 +158,7 @@ fn on_statustext(app: &AppHandle, data: &STATUSTEXT_DATA) {
     let text = match pending.take() {
         Some(previous) if previous.severity == severity => previous.text + raw,
         Some(previous) => {
-            // A different severity arrived mid-assembly: the held chunk was
-            // never continued, so show it on its own before starting fresh.
+            // A different severity arrived, so the held chunk was complete.
             emit_statustext(app, previous.severity, &previous.text);
             raw.to_string()
         }
@@ -196,10 +172,7 @@ fn on_statustext(app: &AppHandle, data: &STATUSTEXT_DATA) {
     }
 }
 
-/// Flushes a held chunk that never got its continuation — called on every
-/// inbound message, not just STATUSTEXT, so a chunk left pending after the
-/// vehicle goes quiet still surfaces on the next heartbeat or telemetry
-/// packet rather than being lost.
+/// Called on every inbound message, so a held chunk surfaces even without further STATUSTEXTs.
 fn flush_stale_statustext(app: &AppHandle) {
     let state = app.state::<DispatchState>();
     let mut pending = state.pending_statustext.lock().unwrap_or_else(|e| e.into_inner());
@@ -219,15 +192,12 @@ fn emit_statustext(app: &AppHandle, severity: u8, text: &str) {
     crate::cli::console::record(app, severity, text);
     let _ = app.emit(
         "statustext",
-        // MAV_SEVERITY is repr(u32) but only ever 0-7. Falling back to 6
-        // (INFO) rather than dropping the line: a message with an
-        // unreadable severity is still worth showing.
+        // 6 (INFO): a message with an unreadable severity is still worth showing.
         serde_json::json!({"severity": severity, "text": text}),
     );
 }
 
-/// port=0 → outputs 1-8, port=1 → outputs 9-16, etc. Channel index in the
-/// frontend is `port * 8 + i + 1` (1-indexed).
+/// port 0 is outputs 1-8, port 1 is 9-16, etc.
 fn on_servo_output_raw(app: &AppHandle, data: &SERVO_OUTPUT_RAW_DATA) {
     let channels = [
         data.servo1_raw, data.servo2_raw, data.servo3_raw, data.servo4_raw,
@@ -239,9 +209,7 @@ fn on_servo_output_raw(app: &AppHandle, data: &SERVO_OUTPUT_RAW_DATA) {
     }));
 }
 
-/// `chancount` can claim more channels than this message actually carries
-/// (ArduPilot's own doc note: "can be larger than 18") — clamped so the
-/// slice never reads past the 18 fields that exist.
+/// `chancount` can exceed the 18 channels the message carries.
 fn on_rc_channels(app: &AppHandle, data: &RC_CHANNELS_DATA) {
     let raw = [
         data.chan1_raw, data.chan2_raw, data.chan3_raw, data.chan4_raw,
@@ -254,22 +222,17 @@ fn on_rc_channels(app: &AppHandle, data: &RC_CHANNELS_DATA) {
     let _ = app.emit("rc-channels", serde_json::json!({"channels": raw[..count].to_vec()}));
 }
 
-/// ArduPilot drives its own 6-position accelerometer calibration by pushing
-/// `MAV_CMD_ACCELCAL_VEHICLE_POS` to the GCS as a `COMMAND_LONG` — the
-/// vehicle is the sender here, the reverse of this message's usual
-/// direction. `param1` is the `ACCELCAL_VEHICLE_POS` enum value (which
-/// orientation to hold next, or the SUCCESS/FAILED sentinels), forwarded
-/// as-is for the frontend to interpret.
+/// Here the vehicle is the sender: ArduPilot drives accel calibration by pushing
+/// `MAV_CMD_ACCELCAL_VEHICLE_POS`. `param1` is the orientation to hold next, or a
+/// SUCCESS/FAILED sentinel.
 fn on_command_long(app: &AppHandle, data: &COMMAND_LONG_DATA) {
     if data.command == MavCmd::MAV_CMD_ACCELCAL_VEHICLE_POS {
         let _ = app.emit("accel-cal-pos", serde_json::json!({"position": data.param1 as u32}));
     }
 }
 
-/// Streamed per compass while `MAV_CMD_DO_START_MAG_CAL` is running.
-/// `completion_mask` is ArduPilot's own 80-section geodesic-grid coverage
-/// bitmap (10 bytes, 8 sections each), forwarded as-is — the frontend
-/// (`magCalGrid.ts`) knows how to turn it into sphere positions.
+/// `completion_mask` is ArduPilot's 80-section geodesic-grid bitmap, decoded in
+/// `compassCalGrid.ts`.
 fn on_mag_cal_progress(app: &AppHandle, data: &MAG_CAL_PROGRESS_DATA) {
     let _ = app.emit(
         "mag-cal-progress",
@@ -282,13 +245,9 @@ fn on_mag_cal_progress(app: &AppHandle, data: &MAG_CAL_PROGRESS_DATA) {
     );
 }
 
-/// The first compass's live field in body frame (x nose, y right wing,
-/// z belly), milligauss, saved offsets applied. Its direction is what
-/// ArduPilot sorts each calibration sample into a coverage section by —
-/// `MAG_CAL_PROGRESS` has `direction_x/y/z` fields for exactly this, but
-/// ArduPilot always sends them as zero — so the frontend draws it as the
-/// arrow pointing at the section being filled. Requested only while a
-/// compass calibration runs (see `vehicle_command`).
+/// The first compass's field in body frame, milligauss, offsets applied. ArduPilot sorts
+/// calibration samples by this direction, but always sends `MAG_CAL_PROGRESS.direction_x/y/z`
+/// as zero.
 fn on_raw_imu(app: &AppHandle, data: &RAW_IMU_DATA) {
     let _ = app.emit(
         "mag-field",
@@ -296,10 +255,7 @@ fn on_raw_imu(app: &AppHandle, data: &RAW_IMU_DATA) {
     );
 }
 
-/// Sent once per compass when `MAV_CMD_DO_START_MAG_CAL` finishes for it —
-/// `fitness` is the real quality number (RMS milligauss residual from
-/// ArduPilot's ellipsoid fit), the only calibration in this app that reports
-/// one.
+/// `fitness` is the RMS milligauss residual of ArduPilot's ellipsoid fit.
 fn on_mag_cal_report(app: &AppHandle, data: &MAG_CAL_REPORT_DATA) {
     let _ = app.emit(
         "mag-cal-report",

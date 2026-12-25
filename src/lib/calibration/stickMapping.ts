@@ -9,16 +9,14 @@ export const RCMAP_PARAM: Record<StickFunction, string> = {
     yaw: "RCMAP_YAW",
 };
 
-// Mode 2 only — the overwhelmingly common convention, and what the
-// calibration wizard itself defaults to.
+// Mode 2 only, by far the most common.
 export const LEFT_STICK: {vertical: StickFunction; horizontal: StickFunction} = {vertical: "throttle", horizontal: "yaw"};
 export const RIGHT_STICK: {vertical: StickFunction; horizontal: StickFunction} = {vertical: "pitch", horizontal: "roll"};
 
-/** Whether this channel is wired reversed — same check `useRadioCalibration`'s
- * `save()` uses, since ArduPilot's reversed-channel parameter changed name
- * and value scheme across firmware versions and both still turn up in the
- * wild. Checked once against channel 1 and assumed uniform, matching that
- * same code rather than re-deriving a new convention here. */
+/**
+ * ArduPilot's reversed param changed name and values across versions. Checked on channel 1 and
+ * assumed uniform.
+ */
 export function reversedParamIsBool(live: Map<string, LiveParamEntry>): boolean {
     return live.has("RC1_REVERSED");
 }
@@ -38,10 +36,7 @@ export interface ChannelCalibration {
     reversed: boolean;
 }
 
-/** Everything needed to convert one stick function to or from a raw PWM
- * value — the channel it's mapped to plus its calibration, resolved from
- * live `RCMAP_*`/`RCx_MIN`/`MAX`/`TRIM`/`REVERSED` params. `null` until the
- * vehicle has reported all of that. */
+/** `null` until the vehicle has reported all of these params. */
 export function resolveChannelCalibration(
     fn: StickFunction,
     live: Map<string, LiveParamEntry>,
@@ -62,14 +57,8 @@ export function resolveChannelCalibration(
 }
 
 /**
- * `-1..1` position on one axis from a raw PWM value. Throttle has no spring
- * return — its resting position is the bottom of its travel, not a centered
- * trim — so it's a plain lerp across `[min, max]` remapped to `[-1, 1]`.
- * Every other function is trim-centered, deflecting signed around wherever
- * the stick was actually trimmed rather than the geometric middle of
- * `min`/`max` (real transmitters are rarely trimmed to dead center).
- * Positive always means "right" for the horizontal functions and "up"/"more"
- * for the vertical ones.
+ * -1..1. Throttle is linear across `[min, max]` since it has no centered rest; others deflect
+ * around trim. Positive is right, up or more.
  */
 export function axisFromRaw(fn: StickFunction, raw: number, cal: ChannelCalibration): number {
     const {min, max, trim} = cal;
@@ -84,16 +73,12 @@ export function axisFromRaw(fn: StickFunction, raw: number, cal: ChannelCalibrat
     return stickSign(fn, cal) * value;
 }
 
-/** ±1 from raw-PWM sense to stick sense. ArduPilot reads a higher pitch PWM
- * as nose up, so on a non-reversed channel pushing the stick up (forward)
- * lowers it — the one function where "up" is the low end. */
+/** ArduPilot reads higher pitch PWM as nose up, so stick up is the low end. */
 function stickSign(fn: StickFunction, cal: ChannelCalibration): 1 | -1 {
     return cal.reversed !== (fn === "pitch") ? -1 : 1;
 }
 
-/** The exact inverse of `axisFromRaw` — a `-1..1` stick position back to the
- * raw PWM value that would produce it, for sending as an override rather
- * than reading one off the real receiver. */
+/** Inverse of `axisFromRaw`. */
 export function rawFromAxis(fn: StickFunction, axis: number, cal: ChannelCalibration): number {
     const {min, max, trim} = cal;
     const signed = stickSign(fn, cal) * axis;
@@ -124,12 +109,6 @@ function resolveAxisFromChannels(
     return axisFromRaw(fn, raw, cal);
 }
 
-/**
- * Where the transmitter's sticks actually are right now, read straight off
- * live RC_CHANNELS + the vehicle's own `RCMAP_*`/`RCx_MIN`/`MAX`/`TRIM`/
- * `REVERSED` — the same data `RadioCalibrationPanel`'s channel monitor uses,
- * just distilled to two stick positions instead of a per-channel bar list.
- */
 export function resolveStick(
     layout: {vertical: StickFunction; horizontal: StickFunction},
     channels: number[] | null,

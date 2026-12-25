@@ -71,42 +71,25 @@ const REGIONAL_CONFIGS: Record<RegionalKey, {sourceId: string; layerId: string; 
 export interface BaseMap {
     containerRef: RefObject<HTMLDivElement | null>;
     mapRef: RefObject<Map | null>;
-    /**
-     * Layers can only be added once the style has loaded, which happens after
-     * the map object exists — callers needing to add sources/layers should
-     * key an effect off this rather than `mapRef.current`.
-     */
+    /** Sources and layers can only be added once this is true. */
     styleReady: boolean;
 }
 
-/**
- * The MapLibre instance shared by every map in the app: container ref → map
- * construction, style management, regional overlay toggling, error logging,
- * style-load signal, and the ResizeObserver with its `resize()` + `redraw()`
- * flicker fix.
- */
 export function useBaseMap(): BaseMap {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const mapRef = useRef<Map | null>(null);
     const [styleReady, setStyleReady] = useState(false);
-    // The base layer the map's current style was built from, so the switch
-    // effect only calls setStyle for a real change — a "skip the first run"
-    // flag doesn't survive StrictMode re-running effects on mount.
+    // Not a "skip the first run" flag, which StrictMode's double effects would break.
     const appliedBaseRef = useRef<MapBaseLayer | null>(null);
-    // True from a setStyle() until its `style.load`. The map's one-time `load`
-    // event can land in that gap (a slow first launch), and must not mark the
-    // outgoing style ready — callers would add their sources to it a second
-    // time.
+    // True from setStyle() until `style.load`. The map's one-time `load` can fire in between
+    // and must not mark the outgoing style ready.
     const switchingStyleRef = useRef(false);
     const {
         mapBaseLayer, mapRegionalLayers,
         mapCacheMode, mapCacheMaxSizeMb, mapCacheMaxAgeDays, mapCacheMinZoom, mapCacheMaxZoom, mapCacheProviders,
     } = useSettings();
 
-    // `tileCache.ts`'s protocol handler is a module singleton shared by every
-    // map instance, not something re-created per map — so cache settings are
-    // pushed into it here rather than closed over, letting a change take
-    // effect on the very next tile request with no map teardown/rebuild.
+    // The protocol handler is shared by every map, so settings are pushed into it.
     useEffect(() => {
         updateMapCacheSettings({
             mode: mapCacheMode,
@@ -118,9 +101,8 @@ export function useBaseMap(): BaseMap {
         });
     }, [mapCacheMode, mapCacheMaxSizeMb, mapCacheMaxAgeDays, mapCacheMinZoom, mapCacheMaxZoom, mapCacheProviders]);
 
-    // Create the map once. The initial style uses whatever base layer the settings
-    // have at mount time (usually the default "esri" since settings load async).
-    // If settings later change mapBaseLayer, the switch effect below handles it.
+    // Settings load async, so this may start on the default base layer; the switch effect below
+    // corrects it.
     useEffect(() => {
         if (!containerRef.current || mapRef.current) return;
 
@@ -136,10 +118,6 @@ export function useBaseMap(): BaseMap {
             style: typeof initialStyle === "string" ? initialStyle : structuredClone(initialStyle),
             center: [0, 20],
             zoom: 2,
-            // Routes tile requests (raster tiles from the base layer and
-            // regional overlays, plus OpenFreeMap's vector tiles) through the
-            // on-disk cache when the current settings say to. Style JSON,
-            // glyphs, and sprites are left untouched — see `tileCache.ts`.
             transformRequest: (url, resourceType) =>
                 resourceType === "Tile" ? {url: maybeCachedTileUrl(url)} : {url},
         });
@@ -169,9 +147,6 @@ export function useBaseMap(): BaseMap {
         };
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Switch base layer when the setting changes. The creation effect above
-    // builds the first style, so this only acts when the setting differs from
-    // what the map already shows.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || appliedBaseRef.current === mapBaseLayer) return;
@@ -188,19 +163,13 @@ export function useBaseMap(): BaseMap {
         map.setStyle(typeof style === "string" ? style : structuredClone(style));
     }, [mapBaseLayer]);
 
-    // Add or remove regional overlay sources/layers whenever styleReady or the
-    // regional toggles change. setStyle() wipes all custom sources, so this also
-    // restores enabled overlays after a base layer switch.
-    // For the OpenFreeMap vector base, overlays are inserted before the first
-    // symbol layer so road labels remain on top of the raster imagery.
+    // setStyle() wipes custom sources, so this also restores overlays after a switch.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
 
-        // Insert regional rasters below any GeoJSON layers (tracks, airspace,
-        // mission) that callers may have added after the style loaded. If none
-        // exist yet, fall back to before the first symbol layer (OpenFreeMap
-        // labels) or at the top (ESRI, where callers' GeoJSON will stack above).
+        // Below any GeoJSON callers added (tracks, airspace, mission), else below the first
+        // symbol layer so labels stay on top.
         const firstGeoJsonId = map.getStyle().layers.find((l) => {
             const src = (l as {source?: string}).source;
             return src && (map.getSource(src) as {type?: string} | undefined)?.type === "geojson";

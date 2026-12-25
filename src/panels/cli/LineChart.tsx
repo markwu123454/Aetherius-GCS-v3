@@ -1,7 +1,9 @@
 import {useLayoutEffect, useMemo, useRef, useState} from "react";
 
-/** Validated against the dark surface for colour-blind separation and
- * contrast. More series than this aren't drawn — the table shows them. */
+/**
+ * Validated on the dark surface for colour-blind separation and contrast. Further series aren't
+ * drawn.
+ */
 export const SERIES_COLORS = ["#4589ff", "#eb6200", "#a56eff", "#009d9a"];
 
 export interface ChartSeries {
@@ -41,10 +43,6 @@ function short(value: number): string {
     return value.toPrecision(2);
 }
 
-/**
- * A small multi-series line chart sized to its container, with a crosshair
- * readout on hover. Shared by the series and spectrum reply layouts.
- */
 export default function LineChart({
     x,
     series,

@@ -3,7 +3,6 @@ import type {FenceCircle, FencePolygon, FenceVertex} from "./fence.ts";
 import {destinationPoint, distanceMeters} from "./fence.ts";
 import {downloadFence, uploadFence} from "./fenceCommands.ts";
 
-/** How long the upload button shows "Uploaded" before reverting. */
 const UPLOAD_SUCCESS_DISPLAY_MS = 2000;
 
 export interface FenceApi {
@@ -20,11 +19,10 @@ export interface FenceApi {
     addCircle: () => void;
     removeCircle: (circleId: number) => void;
     selectCircle: (circleId: number) => void;
-    /** Routes a map click to whichever placement step the selected circle is waiting on. */
+    /** Handles whichever placement step the selected circle is waiting on. */
     placeCircle: (lat: number, lon: number) => void;
-    /** Moves the whole circle (center + edge, so its radius/bearing is preserved). */
+    /** Moves center and edge together, preserving the radius. */
     moveCircleCenter: (circleId: number, lat: number, lon: number) => void;
-    /** Moves just the edge point — sets it exactly wherever it's dragged to. */
     moveCircleEdge: (circleId: number, lat: number, lon: number) => void;
     clear: () => void;
     upload: () => Promise<void>;
@@ -53,12 +51,8 @@ export function useFence(): FenceApi {
     const [downloading, setDownloading] = useState(false);
     const [downloadError, setDownloadError] = useState<string | null>(null);
 
-    // Mirrors of selectedId/selectedCircleId, updated synchronously (unlike
-    // the state itself, which only takes effect on the next render). Callers
-    // that select a shape and immediately act on it in the same tick — e.g.
-    // import, which does addPolygon() then addVertex() in a loop before
-    // React ever re-renders — need the *just-selected* id right now, not
-    // whatever was selected when this render's closures were created.
+    // Updated synchronously, for callers that select a shape and act on it in the same tick
+    // (e.g. import).
     const selectedIdRef = useRef<number | null>(null);
     const selectedCircleIdRef = useRef<number | null>(null);
 
@@ -140,10 +134,7 @@ export function useFence(): FenceApi {
         applySelectedId(null);
     }, [applySelectedId, applySelectedCircleId]);
 
-    // First click after selecting a circle sets its center; the second sets
-    // its edge point — exactly where clicked, at whatever bearing. Clicks
-    // after that are no-ops here — a placed circle is only edited by
-    // dragging its markers.
+    // First click sets the center, second the edge; later clicks are ignored.
     const placeCircle = useCallback((lat: number, lon: number) => {
         const targetId = selectedCircleIdRef.current;
         setCircles((prev) => {
@@ -163,9 +154,6 @@ export function useFence(): FenceApi {
         setCircles((prev) =>
             prev.map((c) => {
                 if (c.id !== circleId || !c.center) return c;
-                // Translate the edge point by the same delta so the radius
-                // and bearing are preserved — dragging the center relocates
-                // the whole circle instead of reshaping it.
                 const edge = c.edge
                     ? {lat: c.edge.lat + (lat - c.center.lat), lon: c.edge.lon + (lon - c.center.lon)}
                     : null;
@@ -242,9 +230,7 @@ export function useFence(): FenceApi {
             const loadedCircles: FenceCircle[] = result.circles.map((c) => ({
                 id: nextId++,
                 center: c.center,
-                // The vehicle only stores center + radius, not a specific
-                // edge bearing — synthesize one due north. Draggable
-                // afterward like any other edge point.
+                // The vehicle stores no edge bearing, so use due north.
                 edge: destinationPoint(c.center, 0, c.radiusM),
             }));
             setPolygons(loadedPolygons);

@@ -7,20 +7,12 @@ import {useConnection} from "@/lib/vehicle/useConnection.ts";
 import {useLiveParams} from "@/lib/params/useLiveParams.ts";
 import FileTree from "./FileTree.tsx";
 
-/** ArduPilot doesn't publish a hard minimum for `SCR_HEAP_SIZE` — this is a
- * conservative line below which scripts commonly fail to allocate memory,
- * not a value ArduPilot itself enforces. */
+/** A conservative threshold below which scripts often fail to allocate; not an ArduPilot limit. */
 const SCR_HEAP_TOO_SMALL = 40_000;
 
 /**
- * `/local` (`$APPDATA/scripts`) and `/vehicle` (mirrored from `/APM/scripts`
- * over MAVLink FTP, see `useVehicleScriptSync`) as one browsable tree. Both
- * are editable in place. Saving is Ctrl+S or the editor's own right-click
- * menu; moving a file within a root or copying one across roots is
- * drag-and-drop — there is no toolbar here on purpose, everything else lives
- * in the tree's own right-click menu. Rebooting the vehicle (needed after
- * changing `SCR_ENABLE`/`SCR_HEAP_SIZE`) lives in the top menu's connection
- * control, not here, since it also has to drive the reconnect afterward.
+ * Deliberately no toolbar: actions are in the right-click menus, and Ctrl+S saves. Rebooting is
+ * in the top bar, which also handles the reconnect.
  */
 export default function ScriptingPage() {
     const {containerRef, editor} = useCodeEditor();
@@ -28,8 +20,7 @@ export default function ScriptingPage() {
     const connection = useConnection();
     const connected = connection.status === "connected";
     const vehicleSync = useVehicleScriptSync();
-    // The vehicle side of the tree isn't safe to list until its mirror has
-    // actually synced — `connected` alone (link up) isn't enough.
+    // The link being up isn't enough; the mirror must have synced.
     const vehicleReady = connected && vehicleSync.ready;
     const tree = useFileTree();
     const live = useLiveParams();
@@ -43,9 +34,6 @@ export default function ScriptingPage() {
               ? `SCR_HEAP_SIZE is only ${scrHeapSize} bytes — scripts may fail to allocate memory.`
               : null;
 
-    // A file deleted, renamed, or moved out from under the editor closes it
-    // rather than leaving it pointing at a path that no longer holds that
-    // content — the operator re-opens it from wherever it ended up.
     const handlePathRemoved = (root: Root, path: string, isDir: boolean) => {
         if (!open.selected || open.selected.root !== root) return;
         const affected = isDir

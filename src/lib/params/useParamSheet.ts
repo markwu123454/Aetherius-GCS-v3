@@ -11,8 +11,7 @@ function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-/** `vehicle` is `null` when there's nothing to pick a sheet for yet — no
- * firmware fetch happens, and the state stays `idle`. */
+/** A `null` vehicle stays `idle` and fetches nothing. */
 export function useParamSheet(vehicle: VehicleFirmware | null): ParamSheetState {
     const [state, setState] = useState<ParamSheetState>(vehicle ? {status: "loading"} : {status: "idle"});
 

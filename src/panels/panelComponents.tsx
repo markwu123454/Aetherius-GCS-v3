@@ -10,10 +10,7 @@ import ServoOutputsPanel from "./servo-outputs/ServoOutputsPanel.tsx";
 import ChecklistPanel from "./checklist/ChecklistPanel.tsx";
 import CliPanel from "./cli/CliPanel.tsx";
 
-/** Where a panel is currently rendered — the three dock slots or a floating
- * window. Panels that care about layout (TelemetryPanel, ManualPanel) use
- * this to pick a layout directly rather than inferring it from container size
- * at render time. */
+/** Lets panels pick a layout directly instead of inferring it from their size. */
 export type PanelArea = DockArea | "floating";
 
 export type PanelComponent = (props: {panel: PanelDefinition; area: PanelArea}) => ReactElement;

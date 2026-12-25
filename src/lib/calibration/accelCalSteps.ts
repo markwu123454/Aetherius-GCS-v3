@@ -1,9 +1,6 @@
 /**
- * ArduPilot's own `ACCELCAL_VEHICLE_POS` enum values (the ardupilotmega
- * MAVLink dialect) — the vehicle drives this sequence itself by sending
- * `COMMAND_LONG(MAV_CMD_ACCELCAL_VEHICLE_POS, param1=<one of these>)`, the
- * GCS doesn't choose the order. `SUCCESS`/`FAILED` are ArduPilot's actual
- * sentinel values (2^24-1 / 2^24), not placeholders.
+ * `ACCELCAL_VEHICLE_POS` values. The vehicle chooses the order by sending these to the GCS.
+ * SUCCESS/FAILED are ArduPilot's real sentinels (2^24-1 / 2^24).
  */
 export const ACCEL_POS_LEVEL = 1;
 export const ACCEL_POS_LEFT = 2;
@@ -18,15 +15,14 @@ export interface AccelCalStep {
     position: number;
     label: string;
     instruction: string;
-    /** Target orientation for this step, relative to level — degrees, in
-     * the same roll/pitch sign convention as ArduPilot's own `ATTITUDE`
-     * message (positive roll = right wing down, positive pitch = nose up).
-     * Yaw is deliberately absent: gravity's direction in the body frame
-     * doesn't depend on heading, so no position here has a "correct" yaw. */
+    /**
+     * Degrees from level, signed as in `ATTITUDE` (positive roll = right wing down, positive
+     * pitch = nose up). No yaw, since heading doesn't affect gravity.
+     */
     rotationDeg: {roll: number; pitch: number};
 }
 
-/** The six-position sequence, in the fixed order ArduPilot drives it. */
+/** In the order ArduPilot drives them. */
 export const ACCEL_CAL_STEPS: AccelCalStep[] = [
     {
         position: ACCEL_POS_LEVEL,

@@ -4,11 +4,8 @@ import {createStore} from "@/lib/store.ts";
 import type {CliPermissions} from "@/lib/settings/settings.ts";
 
 /**
- * The CLI panel's view of `aetherius-cli` requests. The backend owns every
- * record (`src-tauri/src/cli/requests.rs`) and pushes the whole record on
- * each change as `cli-activity`; this store just keeps the latest copy of
- * each, so the panel can be opened at any time and still show what
- * happened before.
+ * The backend owns every record (`src-tauri/src/cli/requests.rs`) and pushes it whole on each
+ * change; this store keeps the latest copies.
  */
 
 export type RequestState =
@@ -44,7 +41,7 @@ export interface CliRecord {
     progress: Record<string, unknown> | null;
     items: Record<string, unknown>[];
     result: CliResultBody | null;
-    /** Extra only the panel draws (a full spectrum behind fft's peaks). */
+    /** Panel-only extras (e.g. the full spectrum behind fft's peaks). */
     view: Record<string, unknown> | null;
     utcOffsetMinutes: number;
 }
@@ -77,8 +74,7 @@ function upsert(record: CliRecord): void {
     store.update((s) => ({...s, records: new Map(s.records).set(record.id, record)}));
 }
 
-// Module-level, like the console's: requests keep arriving whether or not
-// the panel is open.
+// Module-level, because requests arrive whether or not the panel is open.
 listen<CliRecord>("cli-activity", (event) => upsert(event.payload)).catch(() => {});
 listen<CliStatus>("cli-status", (event) => store.update((s) => ({...s, status: event.payload}))).catch(() => {});
 listen("cli-cleared", () => {
@@ -88,7 +84,6 @@ listen("cli-cleared", () => {
     }));
 }).catch(() => {});
 
-/** Loads every request so far — what happened before the panel opened. */
 export async function loadCliRequests(): Promise<void> {
     try {
         const [records, status] = await Promise.all([

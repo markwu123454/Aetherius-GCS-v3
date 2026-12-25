@@ -1,7 +1,6 @@
 import {useStatusMessages} from "@/lib/topBarStatus.ts";
 import {TONE_TEXT} from "./StatusChip.tsx";
 
-/** The middle of the top bar: whatever modules have written with `setStatus`. */
 export default function TopBarStatus() {
     const messages = useStatusMessages();
 

@@ -18,10 +18,7 @@ export default function Splitter({orientation, onResize}: SplitterProps) {
         <div
             role="separator"
             aria-orientation={vertical ? "vertical" : "horizontal"}
-            // The hit area is a full 8px strip — noticeably easier to grab
-            // than the 1px line down its center is to look at — so at rest
-            // this reads as a normal border rather than a thick solid bar,
-            // while still being comfortable to land a drag on.
+            // An 8px hit area around a 1px line.
             className={[
                 "group flex shrink-0 items-center justify-center",
                 vertical ? "w-2 cursor-col-resize" : "h-2 cursor-row-resize",

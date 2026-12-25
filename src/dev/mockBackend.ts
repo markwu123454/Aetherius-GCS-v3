@@ -1,20 +1,14 @@
 /**
- * Browser-only stand-in for the Tauri backend, for screenshots and UI work
- * without hardware. Loaded by `main.tsx` only in a dev build and only when
- * the URL has `?mock` — a normal `npm run dev` tab and every production
- * build never touch it.
+ * Browser-only stand-in for the Tauri backend, loaded by `main.tsx` in dev builds when the URL
+ * has `?mock`. Emits a connected, flying ArduCopter; unhandled commands resolve to `null`.
  *
- * Installs `mockIPC` (with event mocking) before any app module evaluates,
- * since several stores call `listen` at import time. Answers the commands
- * the main pages need and emits a connected, flying ArduCopter: a vehicle
- * snapshot at 10 Hz, a parameter set built from the bundled param reference,
- * a mission, a few Lua scripts, and a firmware manifest. Anything else
- * resolves to `null`.
+ * Must install before any app module evaluates, since several stores call `listen` at import
+ * time.
  */
 import {mockIPC, mockWindows} from "@tauri-apps/api/mocks";
 import {emit} from "@tauri-apps/api/event";
 
-// A public model-aircraft field — nothing tied to whoever is running this.
+// A public model-aircraft field.
 const HOME = {lat: 34.1762, lon: -118.4802};
 const ENDPOINT = "serial:COM5:115200";
 
@@ -28,13 +22,10 @@ const LINK = {
     ],
 };
 
-// ── Vehicle ────────────────────────────────────────────────────────────────
-
 const startedAt = Date.now();
 
 function snapshot() {
     const t = (Date.now() - startedAt) / 1000;
-    // A slow 120 m circle around home, nose along the track.
     const angle = t / 30;
     const radius = 120;
     const lat = HOME.lat + (radius * Math.cos(angle)) / 111_320;
@@ -91,8 +82,6 @@ function snapshot() {
     };
 }
 
-// ── Parameters ─────────────────────────────────────────────────────────────
-
 interface SheetParam {
     name: string;
     units?: string;
@@ -102,9 +91,7 @@ interface SheetParam {
     bitmask?: {value: number}[];
 }
 
-/** Subsystems a typical single-IMU quad leaves disabled, or extra instances
- * of ones it has one of — dropped so the list is the size a real vehicle
- * reports, not every parameter ArduPilot documents. */
+/** Params a typical single-IMU quad wouldn't report, dropped to keep the list realistic. */
 const ABSENT =
     /^(ADSB|AFS|AIS|AROT|ARSPD|BCN|BTN|CAM|CAN|DDS|EAHRS|EFI|FOLL|GEN|GRIP|ICE|KDE|MNT|MSP|NET|OA|OSD|PLND|PRX|RNGFND|RPM|SID|SIM|SPRAY|TCAL|TMODE|VISO|VTX|WINCH|BATT[2-9A-G]|BARO\d_WCF|COMPASS_PMOT|EK2|Q_)/;
 
@@ -131,6 +118,17 @@ const OVERRIDES: Record<string, number> = {
     RCMAP_YAW: 4,
     COMPASS_DEV_ID: 97539,
     COMPASS_USE: 1,
+    // A GPS/compass on a mast behind the board, and two IMUs slightly forward of the CG.
+    COMPASS_DEV_ID2: 658945,
+    COMPASS_EXTERN2: 1,
+    GPS_TYPE: 1,
+    GPS1_TYPE: 1,
+    GPS1_POS_X: -0.04,
+    GPS1_POS_Z: -0.11,
+    INS_ACC_ID: 3080226,
+    INS_ACC2_ID: 3014690,
+    INS_POS1_X: 0.015,
+    INS_POS2_X: 0.015,
     COMPASS_OFS_X: 42.6,
     COMPASS_OFS_Y: -18.1,
     COMPASS_OFS_Z: 77.3,
@@ -204,6 +202,15 @@ function paramType(param: SheetParam): string {
     return "INT16";
 }
 
+interface MockParam {
+    name: string;
+    value: number;
+    paramType: string;
+    index: number;
+}
+
+const mockParams = new Map<string, MockParam>();
+
 async function emitParams(): Promise<void> {
     const sheet = (await fetch("/params/ArduCopter.json").then((r) => r.json())) as {groups: {params: SheetParam[]}[]};
     const params = sheet.groups
@@ -216,13 +223,12 @@ async function emitParams(): Promise<void> {
         paramType: paramType(param),
         index,
     }));
+    for (const entry of entries) mockParams.set(entry.name, entry);
     for (let i = 0; i < entries.length; i += 200) {
         await emit("param-values", {total, values: entries.slice(i, i + 200)});
         await new Promise((resolve) => setTimeout(resolve, 30));
     }
 }
-
-// ── Mission, scripts, firmware ─────────────────────────────────────────────
 
 function offset(north: number, east: number) {
     return {
@@ -344,8 +350,6 @@ const BOOT_MESSAGES: [number, string][] = [
     [6, "Mission: 1 Takeoff"],
 ];
 
-// ── IPC ────────────────────────────────────────────────────────────────────
-
 const storeData = new Map<string, unknown>();
 
 function handle(cmd: string, args: Record<string, unknown> | undefined): unknown {
@@ -359,8 +363,16 @@ function handle(cmd: string, args: Record<string, unknown> | undefined): unknown
         case "refresh_params":
             void emitParams();
             return null;
-        case "set_param":
+        case "set_param": {
+            // The vehicle echoes a set as PARAM_VALUE.
+            const known = mockParams.get(String(args?.name));
+            if (known) {
+                const updated = {...known, value: Number(args?.value)};
+                mockParams.set(updated.name, updated);
+                void emit("param-values", {total: mockParams.size, values: [updated]});
+            }
             return args?.value;
+        }
         case "download_mission":
             return MISSION;
         case "list_local_dir":
@@ -401,8 +413,7 @@ function handle(cmd: string, args: Record<string, unknown> | undefined): unknown
 mockWindows("main");
 mockIPC((cmd, args) => handle(cmd, args as Record<string, unknown> | undefined), {shouldMockEvents: true});
 
-// Let every module subscribe before the first events go out — `listen`
-// registers asynchronously, and the app mounts after this module.
+// `listen` registers asynchronously and the app mounts after this module.
 setTimeout(() => {
     void emit("link-status", "connected");
     void emit("link-state", LINK);
@@ -411,7 +422,6 @@ setTimeout(() => {
     setInterval(() => {
         void emit("vehicle", snapshot());
         const t = (Date.now() - startedAt) / 1000;
-        // Sticks near centre with a little movement; throttle at hover.
         void emit("rc-channels", {
             channels: [
                 1494 + Math.round(Math.sin(t / 2) * 60),

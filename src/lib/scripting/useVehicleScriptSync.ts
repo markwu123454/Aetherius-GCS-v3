@@ -5,7 +5,7 @@ import {ConnectionStatus} from "@/lib/vehicle/connection.ts";
 import {clearVehicleCache, syncVehicleScripts} from "./scriptFiles.ts";
 
 export interface VehicleScriptSync {
-    /** The mirror is fully populated — safe to list/open `/vehicle` now. */
+    /** The mirror is fully populated, so `/vehicle` can be listed. */
     ready: boolean;
     syncing: boolean;
     error: string | null;
@@ -24,9 +24,7 @@ interface SyncState {
 
 const syncStore = createStore<SyncState>({ready: false, syncing: false, error: null});
 
-// Bumped on every connect/disconnect so a sync result that lands after the
-// connection has already moved on gets thrown away instead of resurrecting
-// stale ready/error state.
+// Bumped on every connect/disconnect to discard late sync results.
 let generation = 0;
 
 function runSync(): void {
@@ -42,18 +40,9 @@ function runSync(): void {
 }
 
 /**
- * Vehicle scripts are mirrored to a local cache the moment the vehicle
- * connects (see `sync_vehicle_scripts` in scripting.rs) rather than read
- * live over FTP on every click. `ready` gates the rest of the scripting UI
- * on that mirror actually being populated, not just on the link being up —
- * `useFileTree`'s vehicle side has no idea this sync exists, it just reacts
- * to `ready`'s own edge. On disconnect the mirror is deleted outright rather
- * than kept around for a future reconnect, since a different vehicle could
- * show up next with different files at the same paths.
- *
- * Subscribed once, at module load, rather than per component — the mirror
- * needs to track the connection whether or not the Scripting page is
- * currently open, same reasoning `vehicleStore` documents for telemetry.
+ * Mirrors vehicle scripts to a local cache on connect rather than reading over FTP on every
+ * click. Deleted on disconnect, since the next vehicle may have different files at the same
+ * paths.
  */
 listen<ConnectionStatus>("link-status", (event) => {
     generation++;
@@ -64,7 +53,7 @@ listen<ConnectionStatus>("link-status", (event) => {
         void clearVehicleCache();
     }
 }).catch(() => {
-    // No Tauri backend — the store just never updates.
+    // No Tauri backend.
 });
 
 export function useVehicleScriptSync(): VehicleScriptSync {
@@ -72,8 +61,7 @@ export function useVehicleScriptSync(): VehicleScriptSync {
     return {...state, retry: runSync};
 }
 
-/** For stores that need to react to the sync's ready/not-ready edge without
- * subscribing to it as a React value themselves — see `useFileTree`. */
+/** For stores that react to `ready` outside React. */
 export function subscribeVehicleScriptSync(listener: () => void): () => void {
     return syncStore.subscribe(listener);
 }

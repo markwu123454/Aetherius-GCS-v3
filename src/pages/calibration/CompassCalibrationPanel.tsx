@@ -25,11 +25,8 @@ const TONE_BG: Record<Tone, string> = {
 };
 
 /**
- * QGroundControl's own thresholds (`APMSensorsComponent.qml`'s
- * `greenMaxThreshold`/`yellowMaxThreshold`/`fitnessRange`) — internal
- * compasses get double the allowance, since they sit closer to noisy
- * electronics than an external GPS/compass module and are expected to read
- * worse. `fitness` is RMS milligauss residual; lower is better.
+ * QGroundControl's thresholds (`APMSensorsComponent.qml`). Internal compasses get double, as
+ * they sit nearer noisy electronics.
  */
 function fitnessTone(fitness: number, external: boolean): Tone {
     const green = external ? 8 : 16;
@@ -69,36 +66,22 @@ function paramValue(live: Map<string, LiveParamEntry>, name: string): number | u
     return live.get(name)?.value;
 }
 
-/** Specific failure reason from `MAG_CAL_STATUS`. ArduPilot's values:
- * 5 = generic failure, 6 = bad orientation, 7 = bad radius (interference). */
+/** 5 = generic, 6 = bad orientation, 7 = bad radius (interference). */
 function failureReason(calStatus: number): string {
     if (calStatus === 6) return "Bad orientation — check compass mounting";
     if (calStatus === 7) return "Magnetic interference — try a different location";
     return "Failed";
 }
 
-/** `COMPASS_EXTERNAL{suffix}` for the given 0-based `MAG_CAL_PROGRESS`
- * compass id — read live so the fitness thresholds match this compass's
- * actual mounting rather than assuming. Defaults to external (the tighter
- * thresholds) if the param hasn't arrived yet, rather than silently
- * flattering a reading that might not deserve it. */
+/** Defaults to external, the stricter thresholds, until the param arrives. */
 function isExternal(live: Map<string, LiveParamEntry>, compassId: number): boolean {
     const suffix = compassId === 0 ? "" : String(compassId + 1);
-    const value = paramValue(live, `COMPASS_EXTERNAL${suffix}`);
+    // Irregular names: COMPASS_EXTERNAL, _EXTERN2, _EXTERN3.
+    const value = paramValue(live, suffix ? `COMPASS_EXTERN${suffix}` : "COMPASS_EXTERNAL");
     return value === undefined || value !== 0;
 }
 
-/**
- * Compass calibration — ArduPilot rotates through orientations freely rather
- * than a fixed position sequence (see `useCompassCalibration`), so the panel
- * centers on one thing QGroundControl doesn't show at all: a live coverage
- * sphere (see `compassCalGrid.ts`/`CoverageSphere`) painting which directions
- * `MAG_CAL_PROGRESS` has actually sampled, so the operator can see *which
- * way* to keep turning instead of watching a bare percentage climb.
- *
- * Fitness bars use QGroundControl's own thresholds; cancelling is a real
- * operation here (`MAV_CMD_DO_CANCEL_MAG_CAL`), unlike accel/gyro.
- */
+/** The coverage sphere shows which way to keep turning, not just a percentage. */
 export default function CompassCalibrationPanel({live}: CompassCalibrationPanelProps) {
     const vehicle = useVehicle();
     const reboot = useReboot();
@@ -110,19 +93,18 @@ export default function CompassCalibrationPanel({live}: CompassCalibrationPanelP
         yaw: vehicle.attitude?.yaw ?? 0,
     };
 
-    // Always-fresh refs so the stall interval never holds stale closures
+    // So the stall interval never holds stale closures.
     const attitudeRef = useRef(rotationDeg);
     attitudeRef.current = rotationDeg;
     const stallCancelRef = useRef(calibration.stallCancel);
     stallCancelRef.current = calibration.stallCancel;
 
-    // Reset the stall clock whenever progress actually advances
     const lastProgressTimeRef = useRef(Date.now());
     useEffect(() => {
         if (calibration.calibrating) lastProgressTimeRef.current = Date.now();
     }, [calibration.progress, calibration.calibrating]);
 
-    // Cancel if progress stops advancing for 5 s while the vehicle is rotating
+    // Cancel if progress stops for 5 s while the vehicle is rotating.
     useEffect(() => {
         if (!calibration.calibrating) return;
         lastProgressTimeRef.current = Date.now();
@@ -144,16 +126,14 @@ export default function CompassCalibrationPanel({live}: CompassCalibrationPanelP
             prevSample = now;
 
             const stalled = now - lastProgressTimeRef.current > 5_000;
-            const rotating = rollRate > 5 || pitchRate > 5; // > 5 °/s
+            const rotating = rollRate > 5 || pitchRate > 5; // degrees/second
             if (stalled && rotating) stallCancelRef.current();
         }, 500);
 
         return () => clearInterval(id);
     }, [calibration.calibrating]);
 
-    // Union across every compass currently calibrating — "how much of the
-    // sphere has at least one compass sampled," the simplest single signal
-    // to rotate against when several compasses are running at once.
+    // Covered by at least one of the compasses calibrating.
     const coveredMask = useMemo(() => {
         const combined = new Array<boolean>(COMPASS_CAL_SECTION_COUNT).fill(false);
         for (const compass of calibration.progress.values()) {
@@ -176,10 +156,6 @@ export default function CompassCalibrationPanel({live}: CompassCalibrationPanelP
 
     return (
         <div className="flex w-full gap-8">
-            {/* The coverage sphere is the whole point of this panel — it
-                gets the dominant share of the width instead of being
-                squeezed into the same narrow column as the accel/gyro forms,
-                which have nothing comparable to show. */}
             <div className="min-w-0 flex-1">
                 <CompassCoverageViewport
                     vehicleKind={vehicle.vehicleKind}

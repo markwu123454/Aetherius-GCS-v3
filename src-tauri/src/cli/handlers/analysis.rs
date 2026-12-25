@@ -1,5 +1,4 @@
-//! Number crunching over a parsed dataflash log for the `logs` commands.
-//! Everything runs on full-rate samples; only output gets shortened.
+//! Analysis of parsed dataflash logs. Runs on full-rate samples; only output gets shortened.
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
@@ -9,7 +8,7 @@ pub struct Log {
     pub parsed: Arc<ParsedLog>,
     pub bytes: Vec<u8>,
     pub plane: bool,
-    /// Unit label per message, per field (`None` where the log doesn't say).
+    /// Per message, per field; `None` where the log doesn't say.
     units: HashMap<String, Vec<Option<String>>>,
 }
 
@@ -17,7 +16,6 @@ pub fn duration(log: &Log) -> f64 {
     (log.parsed.end_us.saturating_sub(log.parsed.start_us)) as f64 / 1e6
 }
 
-/// Decodes every record of `message`, in file order.
 pub fn records<'a>(log: &'a Log, message: &str) -> Vec<HashMap<String, FieldValue>> {
     let Some(fmt) = log.parsed.formats.get(message) else { return Vec::new() };
     let payload_len = fmt.length.saturating_sub(3);
@@ -136,13 +134,12 @@ pub fn parse_fields(text: &str) -> Result<Vec<FieldSpec>, String> {
     Ok(specs)
 }
 
-/// Time (log seconds) and value of every sample of a field, in order.
+/// `t` is in log seconds.
 pub struct Series<V = f64> {
     pub t: Vec<f64>,
     pub v: Vec<V>,
 }
 
-/// Whether a field holds text (a name or message) rather than a number.
 pub fn is_text(log: &Log, spec: &FieldSpec) -> bool {
     log.parsed
         .formats
@@ -165,7 +162,6 @@ pub fn text_series(log: &Log, spec: &FieldSpec) -> Result<Series<String>, String
     })
 }
 
-/// Every sample of a field that `value` can read.
 fn samples<V>(log: &Log, spec: &FieldSpec, value: impl Fn(&FieldValue) -> Option<V>) -> Result<Series<V>, String> {
     let fmt = log.parsed.formats.get(&spec.message).ok_or_else(|| format!("the log has no {} messages", spec.message))?;
     if !fmt.fields.iter().any(|f| f.name == spec.field) {
@@ -191,7 +187,6 @@ fn samples<V>(log: &Log, spec: &FieldSpec, value: impl Fn(&FieldValue) -> Option
     Ok(out)
 }
 
-/// Mode changes and armed spans over the log.
 pub struct Segments {
     pub modes: Vec<(String, f64, f64)>,
     pub armed: Vec<(f64, f64)>,
@@ -208,7 +203,7 @@ pub fn segments(log: &Log) -> Segments {
         })
         .collect();
     changes.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // ArduPilot logs the mode again on some events without it changing.
+    // ArduPilot sometimes logs the mode again without a change.
     changes.dedup_by(|later, earlier| later.1 == earlier.1);
     let modes = changes
         .iter()
@@ -238,8 +233,7 @@ pub fn segments(log: &Log) -> Segments {
     Segments { modes, armed: armed_spans(&toggles, end) }
 }
 
-/// Armed spans from time-ordered arm (`true`) and disarm (`false`) toggles.
-/// A disarm before any arm means the log started with the vehicle armed.
+/// A disarm before any arm means the log started armed.
 fn armed_spans(toggles: &[(f64, bool)], end: f64) -> Vec<(f64, f64)> {
     let mut armed = Vec::new();
     let mut since: Option<f64> = toggles.first().filter(|(_, on)| !on).map(|_| 0.0);
@@ -259,7 +253,7 @@ fn armed_spans(toggles: &[(f64, bool)], end: f64) -> Vec<(f64, f64)> {
     armed
 }
 
-/// Time spans a range option set allows, in log seconds.
+/// In log seconds.
 #[derive(Clone, Debug)]
 pub struct Range {
     pub spans: Vec<(f64, f64)>,
@@ -346,8 +340,7 @@ pub fn clip<V: Clone>(s: &Series<V>, range: &Range) -> Series<V> {
     out
 }
 
-/// `s`'s latest value at or before each time in `at`; `None` before its
-/// first sample.
+/// Latest value at or before each time; `None` before the first sample.
 pub fn hold<V: Clone>(s: &Series<V>, at: &[f64]) -> Vec<Option<V>> {
     let mut out = Vec::with_capacity(at.len());
     let mut seen = 0;
@@ -360,7 +353,7 @@ pub fn hold<V: Clone>(s: &Series<V>, at: &[f64]) -> Vec<Option<V>> {
     out
 }
 
-/// `s` linearly interpolated at each time in `at`; NaN outside `s`.
+/// Linear interpolation; NaN outside `s`.
 pub fn align(s: &Series, at: &[f64]) -> Vec<f64> {
     let mut out = Vec::with_capacity(at.len());
     let mut j = 0;
@@ -383,7 +376,6 @@ pub fn align(s: &Series, at: &[f64]) -> Vec<f64> {
     out
 }
 
-/// A fixed-rate time grid over the range.
 pub fn grid(range: &Range, rate: f64) -> Vec<f64> {
     let mut out = Vec::new();
     for (lo, hi) in &range.spans {
@@ -396,8 +388,7 @@ pub fn grid(range: &Range, rate: f64) -> Vec<f64> {
     out
 }
 
-/// Averages rows into at most `max` equal time slices. Returns `None` when
-/// there were few enough rows already.
+/// Averages into at most `max` equal time slices; `None` if there were few enough rows already.
 pub fn bucket(t: &[f64], columns: &[Vec<f64>], max: usize) -> Option<(Vec<f64>, Vec<Vec<f64>>)> {
     if max == 0 || t.len() <= max {
         return None;
@@ -474,7 +465,7 @@ pub fn stats(values: &[f64]) -> Option<Stats> {
     })
 }
 
-/// In-place iterative radix-2 FFT; `re.len()` must be a power of two.
+/// In-place iterative radix-2; `re.len()` must be a power of two.
 fn fft(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     let mut j = 0;
@@ -515,12 +506,11 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
 pub struct Spectrum {
     pub sample_rate: f64,
     pub resolution: f64,
-    /// Power spectral density per bin, 0 Hz to Nyquist.
+    /// Per bin, 0 Hz to Nyquist.
     pub psd: Vec<f64>,
 }
 
-/// Welch's method: Hann-windowed segments of `nfft` samples, half
-/// overlapping, each with its mean removed, averaged.
+/// Welch's method: Hann-windowed, half-overlapping segments of `nfft` samples, mean removed.
 pub fn welch(s: &Series, nfft: usize) -> Result<Spectrum, String> {
     if !nfft.is_power_of_two() || nfft < 16 {
         return Err("--nfft must be a power of two, 16 or more".to_string());
@@ -565,8 +555,8 @@ pub fn db(power: f64) -> f64 {
     10.0 * power.max(1e-30).log10()
 }
 
-/// The `count` strongest local maxima above 1 Hz, at least 1 Hz (and three
-/// bins) apart, so one wide peak isn't reported several times.
+/// Strongest local maxima above 1 Hz, spaced at least 1 Hz and three bins so one wide peak
+/// isn't repeated.
 pub fn peaks(spectrum: &Spectrum, count: usize) -> Vec<(f64, f64)> {
     let psd = &spectrum.psd;
     let first = ((1.0 / spectrum.resolution).ceil() as usize).max(2);
@@ -586,7 +576,6 @@ pub fn peaks(spectrum: &Spectrum, count: usize) -> Vec<(f64, f64)> {
     chosen.into_iter().map(|k| (k as f64 * spectrum.resolution, db(psd[k]))).collect()
 }
 
-/// The spectrum averaged into `count` equal-width bins.
 pub fn bins(spectrum: &Spectrum, count: usize) -> Vec<(f64, f64)> {
     let psd = &spectrum.psd;
     let count = count.clamp(1, psd.len());
@@ -620,8 +609,7 @@ pub fn track_error(desired: &Series, actual: &Series) -> Result<TrackError, Stri
     let max = errors.iter().fold(0.0f64, |m, e| m.max(e.abs()));
     let mean = errors.iter().sum::<f64>() / n;
 
-    // Lag: the shift of `actual` behind `desired` with the best correlation,
-    // up to half a second.
+    // Lag: the shift of `actual` with the best correlation, up to half a second.
     let span = desired.t[desired.t.len() - 1] - desired.t[0];
     let fs = if span > 0.0 { (desired.t.len() - 1) as f64 / span } else { 0.0 };
     let max_lag = ((0.5 * fs) as usize).min(pairs.len() / 4);
@@ -638,7 +626,6 @@ pub fn track_error(desired: &Series, actual: &Series) -> Result<TrackError, Stri
     Ok(TrackError { rms, max, mean, lag_ms, samples: pairs.len() })
 }
 
-/// Text and time of every MSG, ERR, EV and MODE record asked for.
 pub fn events(log: &Log, types: &[String]) -> Vec<(f64, String, String)> {
     let want = |t: &str| types.is_empty() || types.iter().any(|w| w.eq_ignore_ascii_case(t));
     let mut out = Vec::new();
@@ -686,7 +673,7 @@ pub fn events(log: &Log, types: &[String]) -> Vec<(f64, String, String)> {
     out
 }
 
-/// The firmware banner (`ArduCopter V4.6.2 (abc1234)`), if the log has one.
+/// e.g. `ArduCopter V4.6.2 (abc1234)`
 pub fn firmware(log: &Log) -> Option<String> {
     records(log, "MSG")
         .iter()
@@ -695,14 +682,14 @@ pub fn firmware(log: &Log) -> Option<String> {
         .find(|m| m.starts_with("Ardu") && m.contains(" V"))
 }
 
-/// Unix seconds at the start of the log, from the first GPS fix.
+/// Unix seconds, from the first GPS fix.
 pub fn start_unix(log: &Log) -> Option<f64> {
     for r in records(log, "GPS") {
         let (Some(week), Some(ms), Some(t)) = (number(&r, "GWk"), number(&r, "GMS"), number(&r, "TimeUS")) else { continue };
         if week <= 0.0 || number(&r, "Status").unwrap_or(0.0) < 3.0 {
             continue;
         }
-        // GPS epoch 1980-01-06, 18 leap seconds behind UTC.
+        // GPS epoch 1980-01-06; GPS runs 18 leap seconds ahead of UTC.
         let unix = 315_964_800.0 + week * 604_800.0 + ms / 1000.0 - 18.0;
         return Some(unix - (t - log.parsed.start_us as f64) / 1e6);
     }

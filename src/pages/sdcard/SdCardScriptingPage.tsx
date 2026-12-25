@@ -16,8 +16,6 @@ function ScriptingArea({folder}: {folder: string}) {
     const tree = useSdCardTree(folder);
     const open = useSdCardOpenFile(editor, folder);
 
-    // A file deleted or renamed out from under the editor closes it rather
-    // than leaving it pointing at a path that no longer holds that content.
     const handlePathRemoved = (path: string, isDir: boolean) => {
         if (!open.path) return;
         const affected = isDir ? open.path === path || open.path.startsWith(`${path}/`) : open.path === path;
@@ -58,14 +56,8 @@ function ScriptingArea({folder}: {folder: string}) {
 }
 
 /**
- * Resolves where scripts actually live under the chosen folder before
- * `ScriptingArea` ever mounts — `resolveSdcardScriptsDir` tries the real SD
- * card layout (`APM/scripts`) first, so the common case skips straight past
- * the rest of the card instead of handing the operator the whole tree to
- * click through. `exists: false` means ArduPilot's own convention wasn't
- * found on this card yet, so the tree stays hidden behind a "Create It"
- * step rather than opening onto an empty root that happens to be the wrong
- * folder.
+ * Opens at `APM/scripts` rather than the card's root. If it doesn't exist, offers to create it
+ * instead of showing the wrong folder.
  */
 function ScriptsRoot({folder}: {folder: string}) {
     const [resolution, setResolution] = useState<ScriptsDirResolution | null>(null);
@@ -82,8 +74,6 @@ function ScriptsRoot({folder}: {folder: string}) {
         }
     };
 
-    // A folder change (a fresh `chooseFolder()` pick) re-resolves from
-    // scratch — the old resolution belonged to the old card.
     useEffect(() => {
         setResolution(null);
         void resolve();
@@ -137,15 +127,6 @@ function ScriptsRoot({folder}: {folder: string}) {
     return <ScriptingArea folder={resolution.path}/>;
 }
 
-/**
- * Scripts browsed and edited directly from a chosen folder instead of the
- * live vehicle's `/APM/scripts` (see the live Scripting page's
- * `FileTree.tsx`) — one root instead of two, since there's no vehicle side
- * to mirror or drag files to/from here. Rooted at that folder's `APM/scripts`
- * rather than the folder itself (see `ScriptsRoot`), the same convention the
- * live vehicle mirror uses. Saving is Ctrl+S or the editor's own right-click
- * menu, same as the live page.
- */
 export default function SdCardScriptingPage() {
     return <SdCardPageShell noun="scripts">{(folder) => <ScriptsRoot folder={folder}/>}</SdCardPageShell>;
 }

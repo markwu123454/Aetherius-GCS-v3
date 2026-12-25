@@ -3,16 +3,10 @@ import {UpdateCheck} from "@/lib/update/useUpdateCheck.ts";
 
 interface UpdatePromptModalProps {
     update: UpdateCheck;
-    /** Closes the prompt for the rest of this session — nothing is
-     * persisted, so it simply asks again on the next launch. */
+    /** Not persisted, so it asks again on the next launch. */
     onDismiss: () => void;
 }
 
-/**
- * Shown once, right after the launch-time check finds something newer.
- * Reuses the app's one `Update` resource — this is a second view onto the
- * same `useUpdateCheck` state the About page reads, not a separate check.
- */
 export default function UpdatePromptModal({update, onDismiss}: UpdatePromptModalProps) {
     const downloading = update.status === "downloading";
 

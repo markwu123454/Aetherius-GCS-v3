@@ -1,12 +1,9 @@
 //! The control server `aetherius-cli` talks to.
 //!
-//! While Settings › CLI › CLI access is on, the app listens on 127.0.0.1 and
-//! writes the port and a fresh token to `cli.json` in its data folder. Each
-//! CLI invocation is one request: it's recorded (`requests.rs`), shown in the
-//! CLI panel through `cli-activity` events, checked against the permission
-//! settings (`ctx.rs`), and carried out over the app's own vehicle link by a
-//! handler (`handlers/`). Commands, categories and reply shapes come from the
-//! shared catalog in the `aetherius-cli` crate.
+//! While CLI access is on, the app listens on 127.0.0.1 and writes the port and a fresh token
+//! to `cli.json` in its data folder. Each CLI invocation is one request: recorded
+//! (`requests.rs`), checked against the permission settings (`ctx.rs`), and run over the app's
+//! vehicle link (`handlers/`).
 
 pub mod console;
 mod ctx;
@@ -70,7 +67,7 @@ impl Default for Permissions {
 pub struct CliSettings {
     pub enabled: bool,
     pub permissions: Permissions,
-    /// Days of request history to keep on disk; `0` keeps it forever.
+    /// `0` keeps it forever.
     pub history_days: u32,
 }
 
@@ -119,13 +116,10 @@ fn publish_status(app: &AppHandle, error: Option<String>) {
     let _ = app.emit("cli-status", status(app, error));
 }
 
-/// Where request history is kept.
 pub fn history_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("cli"))
 }
 
-/// Applies the CLI settings from the frontend: starts or stops the server
-/// and prunes old history.
 #[tauri::command]
 pub fn set_cli_settings(app: AppHandle, settings: CliSettings) -> CliStatus {
     let state = app.state::<CliState>();
@@ -161,19 +155,17 @@ pub fn cli_status(app: AppHandle) -> CliStatus {
     status(&app, None)
 }
 
-/// Every request this session, oldest first, for the panel to start from.
+/// Oldest first.
 #[tauri::command]
 pub fn cli_requests(app: AppHandle) -> Vec<requests::Record> {
     app.state::<CliState>().registry.all()
 }
 
-/// Approve or reject a waiting request.
 #[tauri::command]
 pub fn cli_resolve(app: AppHandle, id: String, approve: bool) -> Result<(), String> {
     app.state::<CliState>().registry.decide(&id, approve)
 }
 
-/// Stop a waiting or running request.
 #[tauri::command]
 pub fn cli_stop(app: AppHandle, id: String) -> Result<(), String> {
     app.state::<CliState>().registry.request_stop(&id)
@@ -185,7 +177,7 @@ pub fn cli_set_paused(app: AppHandle, paused: bool) {
     publish_status(&app, None);
 }
 
-/// Forgets finished requests from the panel. History on disk is kept.
+/// Clears the panel only; history on disk is kept.
 #[tauri::command]
 pub fn cli_clear(app: AppHandle) {
     app.state::<CliState>().registry.clear_finished(&app);

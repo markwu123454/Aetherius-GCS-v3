@@ -1,11 +1,7 @@
 import {RefObject, useCallback, useEffect, useRef, useState} from "react";
 import {DockArea, canDock, panelById} from "./panels.ts";
 
-/**
- * How close to an edge the pointer must get to target a dock that is currently
- * empty and therefore taking up no space. A visible dock uses its own width
- * instead, so anywhere over it counts.
- */
+/** How close to an edge targets an empty dock. A visible dock uses its own width. */
 const EDGE_BAND = 56;
 
 export interface Box {
@@ -56,8 +52,7 @@ function hitTest(
 
     const band = (area: DockArea) => (visible[area] ? Math.max(sizes[area], EDGE_BAND) : EDGE_BAND);
 
-    // Left and right run the full height and so are tested before bottom,
-    // matching how the shell actually stacks them.
+    // Left and right run the full height, so they're tested before bottom.
     if (canDock(panel, "left") && clientX <= shell.left + band("left")) {
         return "left";
     }
@@ -71,17 +66,14 @@ function hitTest(
 }
 
 /**
- * The single drag gesture behind both moving a floating window and docking a
- * panel. A drag always carries a floating window under the pointer; releasing
- * it over a dock band hands the panel to that dock, and releasing it anywhere
- * else just leaves the window where it was dropped.
+ * One gesture for both moving and docking: release over a dock band docks, anywhere else leaves
+ * it floating.
  */
 export function usePanelDrag(shellRef: RefObject<HTMLElement | null>, context: DragContext) {
     const [drag, setDrag] = useState<DragState | null>(null);
 
-    // The gesture is driven from refs so it never depends on a render having
-    // happened. Binding the listeners in an effect would leave a window where
-    // a pointerup arrives before they exist and the drag never completes.
+    // Refs, not effects: a pointerup before the listeners were bound would leave the drag
+    // stuck.
     const dragRef = useRef<DragState | null>(null);
     const offsetRef = useRef({x: 0, y: 0});
     const contextRef = useRef(context);
@@ -147,7 +139,7 @@ export function usePanelDrag(shellRef: RefObject<HTMLElement | null>, context: D
 
                 const bounds = shellRef.current?.getBoundingClientRect();
                 const box: Box = {
-                    // Keep a dropped window reachable rather than half off-screen.
+                    // Keep a dropped window reachable.
                     x: bounds
                         ? Math.min(Math.max(current.x, 0), Math.max(0, bounds.width - current.width))
                         : current.x,

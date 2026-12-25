@@ -16,11 +16,9 @@ import {
     saveState,
 } from "./layout.ts";
 
-/** How long a re-triggered-open flash stays visible; matches the CSS
- * animation duration in App.css's `.panel-flash` rule. */
+/** Matches App.css's `.panel-flash`. */
 const FLASH_DURATION_MS = 600;
 
-/** Where a panel currently lives, recorded so reopening can restore it. */
 function placementOf(state: WorkspaceState, panelId: string): Placement | null {
     for (const area of DOCK_AREAS) {
         const index = state.docks[area].indexOf(panelId);
@@ -33,7 +31,6 @@ function placementOf(state: WorkspaceState, panelId: string): Placement | null {
     return win ? {kind: "floating", x: win.x, y: win.y, width: win.width, height: win.height} : null;
 }
 
-/** Remove a panel from every dock and from the floating set. */
 function detach(state: WorkspaceState, panelId: string): WorkspaceState {
     const docks = {...state.docks};
     const active = {...state.active};
@@ -60,7 +57,7 @@ function remember(state: WorkspaceState, panelId: string): WorkspaceState {
     return state.known.includes(panelId) ? state : {...state, known: [...state.known, panelId]};
 }
 
-/** Offset each new window so opening several does not stack them exactly. */
+/** Offset each new window so they don't stack exactly. */
 function cascadeSlot(state: WorkspaceState) {
     const step = state.floating.length % 6;
     return {
@@ -69,8 +66,6 @@ function cascadeSlot(state: WorkspaceState) {
     };
 }
 
-/** A panel's remembered floating size, or the shared default for one that has
- * never been floated before. */
 function floatingSizeFor(state: WorkspaceState, panelId: string): FloatingSize {
     return state.floatingSizes[panelId] ?? FLOATING_SIZE;
 }
@@ -82,10 +77,7 @@ export interface WorkspaceActions {
     open: (panelId: string) => void;
     activate: (area: DockArea, panelId: string) => void;
     resizeDock: (area: DockArea, size: number, shellWidth?: number) => void;
-    /** Discards docking, sizing, and placement history and returns to the
-     * registry's own defaults — the only way back for a layout dragged into
-     * an unrecoverable state. Floating windows already don't survive a
-     * restart (see `defaultState`), so there's nothing extra to clear there. */
+    /** Also discards docking, sizing and placement history. */
     resetToDefault: () => void;
 }
 
@@ -101,10 +93,8 @@ export function useWorkspace() {
         saveState(state);
     }, [state]);
 
-    // Purely transient "where is it" cue for reopening an already-open
-    // panel — never persisted, never affects layout. A token rather than a
-    // boolean so flashing the same panel twice in a row still restarts the
-    // animation instead of no-op'ing because the className didn't change.
+    // Points out an already-open panel. A token, not a boolean, so flashing twice restarts the
+    // animation.
     const [flashSignal, setFlashSignal] = useState<FlashSignal | null>(null);
     const flashTokenRef = useRef(0);
     const flash = useCallback((panelId: string) => {
@@ -155,7 +145,6 @@ export function useWorkspace() {
 
     const close = useCallback((panelId: string) => {
         setState((current) => {
-            // Record where it was on the way out so reopening can restore it.
             const placement = placementOf(current, panelId);
             const next = remember(detach(current, panelId), panelId);
 
@@ -169,10 +158,7 @@ export function useWorkspace() {
             return;
         }
 
-        // Already on screen: opening it again is a "where is it" gesture, not
-        // a re-open — bring its dock tab forward if needed, leave
-        // position/size alone entirely, and just flash it so it's easy to
-        // spot rather than moving or duplicating anything.
+        // Already on screen: bring its tab forward and flash it, without moving it.
         const dockedArea = DOCK_AREAS.find((area) => state.docks[area].includes(panelId));
         const isFloating = state.floating.some((win) => win.panelId === panelId);
         if (dockedArea || isFloating) {
@@ -202,9 +188,7 @@ export function useWorkspace() {
                 );
             }
 
-            // Non-floatable panels must always live in a dock. If there's no
-            // remembered dock placement, fall back to the panel's default dock
-            // rather than forcing it into a mode it doesn't support.
+            // Fall back to the default dock.
             if (!panel.floatable) {
                 const next = detach(current, panelId);
                 const ids = [...next.docks[panel.defaultDock], panelId];
@@ -218,11 +202,7 @@ export function useWorkspace() {
                 );
             }
 
-            // No remembered dock: open floating so placement stays the
-            // operator's decision. Position comes from where it last closed
-            // (or a cascade slot for a panel that's never been placed at
-            // all); size always comes from `floatingSizes`, which tracks the
-            // panel regardless of whether *this* instance was ever closed.
+            // No remembered dock: float where it last closed, or in a cascade slot.
             const origin = placement?.kind === "floating" ? {x: placement.x, y: placement.y} : cascadeSlot(current);
             const next = detach(current, panelId);
 
@@ -239,13 +219,8 @@ export function useWorkspace() {
             const floor = MIN_SIZES[area];
             let ceiling = MAX_SIZES[area];
 
-            // Bottom's width is never dragged directly — it's whatever's left
-            // of the shell between left and right — so left/right's own cap
-            // only holds up to the point it would eat into bottom's floor.
-            // Whichever bound the drag reaches first wins; if both docks are
-            // already maxed and the window is too narrow to honor both plus
-            // `MIN_BOTTOM_WIDTH`, the `Math.max(floor, ceiling)` below lets
-            // this dock's own floor win instead of collapsing below it.
+            // Left/right may not eat into the bottom dock's minimum width. If the window is too
+            // narrow for everything, this dock's own floor wins.
             if (area !== "bottom" && shellWidth !== undefined && current.docks.bottom.length > 0) {
                 const other: DockArea = area === "left" ? "right" : "left";
                 const otherWidth = current.docks[other].length > 0 ? current.sizes[other] : 0;
@@ -266,7 +241,6 @@ export function useWorkspace() {
         [dock, float, close, open, activate, resizeDock, resetToDefault],
     );
 
-    /** A dock only occupies space when it holds at least one panel. */
     const visible = useMemo(
         () =>
             DOCK_AREAS.reduce(

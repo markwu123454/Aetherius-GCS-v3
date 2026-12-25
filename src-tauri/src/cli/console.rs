@@ -1,6 +1,5 @@
-//! The vehicle's text messages, kept on the backend for `console` and for
-//! the Lua error check after a script push. The Console panel has its own
-//! copy in the frontend; this one doesn't depend on the panel being open.
+//! The vehicle's text messages, kept here so `console` and the Lua error check work without the
+//! Console panel open.
 
 use std::{
     collections::VecDeque,
@@ -52,7 +51,6 @@ impl Buffer {
     }
 }
 
-/// Called for every complete STATUSTEXT (see `dispatch.rs`).
 pub fn record(app: &AppHandle, severity: u8, text: &str) {
     if let Some(state) = app.try_state::<CliState>() {
         state.console.push(severity, text);
@@ -67,8 +65,7 @@ pub fn severity_from_name(name: &str) -> Option<u8> {
     SEVERITIES.iter().position(|s| s.eq_ignore_ascii_case(name)).map(|i| i as u8)
 }
 
-/// A Lua error as ArduPilot reports it: `Lua: <file>:<line>: <message>`
-/// at error severity or worse, or any message naming a `.lua:` line.
+/// ArduPilot reports these as `Lua: <file>:<line>: <message>`.
 pub fn is_lua_error(message: &Message) -> bool {
     let text = message.text.as_str();
     (text.starts_with("Lua") && message.severity <= 3) || (text.contains(".lua:") && message.severity <= 4)

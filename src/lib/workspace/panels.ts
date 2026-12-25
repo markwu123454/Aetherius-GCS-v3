@@ -5,23 +5,19 @@ export const DOCK_AREAS: DockArea[] = ["left", "right", "bottom"];
 export interface PanelDefinition {
     id: string;
     title: string;
-    /** Key into the panel component registry in `panelComponents.tsx`. */
+    /** Key into the registry in `panelComponents.tsx`. */
     component: string;
     dockLeft: boolean;
     dockRight: boolean;
     dockBottom: boolean;
     floatable: boolean;
-    /** Where this panel sits on a fresh install, if it starts open at all. */
+    /** Used on a fresh install, if it starts open. */
     defaultDock: DockArea;
-    /**
-     * Only a minimal set starts docked. Everything else stays closed until the
-     * operator opens it, and then opens floating so placement is their choice.
-     */
+    /** Others stay closed until opened, then float. */
     openByDefault: boolean;
 }
 
-/** Order here is also each dock's tab order on a fresh install, the first
- * open panel in a dock being the one shown. */
+/** Also each dock's tab order on a fresh install. */
 export const PANEL_DEFINITIONS: PanelDefinition[] = [
     {
         id: "manual",
@@ -30,7 +26,7 @@ export const PANEL_DEFINITIONS: PanelDefinition[] = [
         dockLeft: true,
         dockRight: true,
         dockBottom: true,
-        // Same reasoning as telemetry — position-driven layout, no float.
+        // Layout depends on the dock position.
         floatable: false,
         defaultDock: "bottom",
         openByDefault: true,
@@ -42,9 +38,8 @@ export const PANEL_DEFINITIONS: PanelDefinition[] = [
         dockLeft: true,
         dockRight: true,
         dockBottom: true,
-        // Layout is position-driven (see TelemetryPanel.tsx): side dock →
-        // stacked column, bottom dock → side-by-side row. Floating has no
-        // predictable aspect ratio, so it's disallowed.
+        // Side docks stack and the bottom dock goes side by side; floating has no predictable
+        // aspect ratio.
         floatable: false,
         defaultDock: "bottom",
         openByDefault: true,
@@ -53,12 +48,8 @@ export const PANEL_DEFINITIONS: PanelDefinition[] = [
         id: "rc-override",
         title: "RC Override",
         component: "rc-override",
-        // Can't dock at all, only float: an engaged override must never
-        // become a background dock tab, since a dock only mounts its active
-        // tab (see Dock.tsx) — tabbing away would unmount it out from under
-        // a live override with no visual trace it's still latched. Floating
-        // it permanently instead means its screen position also stays put,
-        // which matters for a control the operator is driving by feel.
+        // Float only: docks unmount inactive tabs, which would leave a live override latched
+        // with no visible trace.
         dockLeft: false,
         dockRight: false,
         dockBottom: false,
@@ -70,8 +61,7 @@ export const PANEL_DEFINITIONS: PanelDefinition[] = [
         id: "console",
         title: "Console",
         component: "console",
-        // Sizes off its own container rather than the viewport, so a narrow
-        // side dock is as workable as a wide bottom one.
+        // Sizes off its container, so any dock works.
         dockLeft: true,
         dockRight: true,
         dockBottom: true,
@@ -116,7 +106,7 @@ export const PANEL_DEFINITIONS: PanelDefinition[] = [
         id: "cli",
         title: "CLI",
         component: "cli",
-        // Sizes off its own container like the console, so any dock works.
+        // Sizes off its container, so any dock works.
         dockLeft: true,
         dockRight: true,
         dockBottom: true,

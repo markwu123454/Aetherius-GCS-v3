@@ -5,38 +5,29 @@ import {ConnectionStatus, loadHistory, rebootVehicle, saveHistory, ScannedLink, 
 import {KnownBoard, listKnownBoards, updateBoardProfile} from "./boards.ts";
 
 export interface Connection {
-    /** The address currently typed into the connect field, not yet submitted. */
+    /** Typed into the connect field, not yet submitted. */
     draft: string;
     setDraft: (value: string) => void;
-    /** Recently attempted addresses, most recent first — deeper than what's shown. */
+    /** Most recent first; deeper than what's shown. */
     history: string[];
     removeFromHistory: (endpoint: string) => void;
-    /** Endpoints found by the backend's last scan. */
     available: ScannedLink[];
-    /** Asks the backend to rescan now (e.g. the dropdown opening). It also
-     * scans on its own every few seconds while disconnected, so this is
-     * "make it fresh right now", not the only trigger. */
+    /** Rescans now; the backend also scans every few seconds while disconnected. */
     scan: () => Promise<void>;
     status: ConnectionStatus;
     /** The address the transport was asked to open. */
     endpoint: string | null;
     error: string | null;
-    /** Connects to `address`, or to the current `draft` if omitted — the
-     * override exists for callers reconnecting to a known-good endpoint
-     * (e.g. after a reboot) without disturbing whatever the operator has
-     * since typed into the address field. */
+    /** Defaults to `draft`; pass `address` to reconnect without disturbing it. */
     connect: (address?: string) => Promise<void>;
     disconnect: () => Promise<void>;
-    /** Reboots the vehicle (see `rebootVehicle`). Status only moves to
-     *  "rebooting" once the vehicle accepts; a refusal or no answer lands in
-     *  `error` instead and the link stays up. `force` is the armed override. */
+    /**
+     * A refusal or no answer lands in `error` and the link stays up. `force` is the armed
+     * override.
+     */
     reboot: (force?: boolean) => Promise<void>;
-    /** Boards this app has ever stored anything for, however scan_links's
-     * `candidateUid` (or the vehicle's own real `board_uid` after a first
-     * connect) matches them up — display name and auto-connect preference. */
     knownBoards: KnownBoard[];
-    /** Renames a board and/or flips its auto-connect flag. Only the fields
-     * passed are changed. */
+    /** Only the fields passed are changed. */
     saveBoard: (uid: string, patch: {displayName?: string | null; autoConnect?: boolean}) => Promise<void>;
 }
 
@@ -47,7 +38,7 @@ function message(error: unknown): string {
     return typeof error === "string" ? error : "Connection failed";
 }
 
-/** The backend's `link-state` snapshot (`LinkSnapshot` in link.rs). */
+/** `LinkSnapshot` in link.rs. */
 interface LinkSnapshot {
     status: ConnectionStatus;
     endpoint: string | null;
@@ -57,23 +48,14 @@ interface LinkSnapshot {
 
 interface Shared {
     link: LinkSnapshot;
-    /** An error from this side — an empty address, or no backend — shown
-     * until the next action. The backend's own `error` covers the rest. */
+    /** An empty address or no backend; cleared by the next action. */
     localError: string | null;
     history: string[];
     knownBoards: KnownBoard[];
 }
 
-/*
- * One store for the whole app, fed by the backend. The backend's link
- * manager (link.rs) owns everything about the link — scanning, auto-connect,
- * which boards the operator disconnected, the last error — and publishes it
- * as one `link-state` snapshot. This only mirrors it and forwards intents.
- *
- * It used to be per-hook state, so each of the ~18 components calling
- * `useConnection()` ran its own scan timer and auto-connect with its own
- * idea of which boards were muted.
- */
+/* One store for the whole app, mirroring the backend's link manager. Per-component state would
+   run duplicate scans and disagree on muted boards. */
 let shared: Shared = {
     link: {status: "disconnected", endpoint: null, error: null, available: []},
     localError: null,
@@ -98,14 +80,12 @@ async function refreshKnownBoards() {
 
 function applyLink(link: LinkSnapshot) {
     const patch: Partial<Shared> = {link};
-    // Every connect lands in the recent list, whether typed, picked, or the
-    // backend's own auto-connect — they all show up here as a new endpoint.
+    // Covers typed, picked and automatic connects alike.
     if (link.endpoint && link.endpoint !== shared.link.endpoint) {
         patch.history = withAttempt(shared.history, link.endpoint);
         saveHistory(patch.history);
     }
-    // A board connected for the first time gets a profile directory, so the
-    // known list can grow on connect.
+    // A first connect creates the board's profile directory.
     if (link.status === "connected" && shared.link.status !== "connected") {
         void refreshKnownBoards();
     }
@@ -116,10 +96,9 @@ function start() {
     if (started) return;
     started = true;
     listen<LinkSnapshot>("link-state", (event) => applyLink(event.payload)).catch(() => {
-        // No Tauri backend (plain browser dev) — stays "disconnected".
+        // No Tauri backend (plain browser dev): stays "disconnected".
     });
-    // Fills in whatever is already true for a store created after the last
-    // event, rather than assuming nothing has happened yet.
+    // Catches up on anything before the first event.
     invoke<LinkSnapshot>("link_state").then(applyLink).catch(() => {});
     void refreshKnownBoards();
 }
@@ -142,8 +121,7 @@ async function connect(address: string) {
     }
     update({localError: null});
     try {
-        // Resolves once the attempt is handed to the backend's worker, not
-        // once it succeeds — the outcome arrives in the next snapshot.
+        // Resolves when the attempt starts; the outcome arrives in the next snapshot.
         await invoke("connect_link", {endpoint: trimmed});
     } catch (cause) {
         update({localError: message(cause)});
@@ -164,7 +142,7 @@ async function reboot(force = false) {
     try {
         await rebootVehicle(force);
     } catch {
-        // The backend puts the reason in the snapshot's `error`.
+        // The reason is in the snapshot's `error`.
     }
 }
 
@@ -172,7 +150,7 @@ async function scan() {
     try {
         await invoke("refresh_links");
     } catch {
-        // No backend, or the scan itself failed — the snapshot stays as it was.
+        // No backend, or the scan failed: keep the snapshot.
     }
 }
 
@@ -188,12 +166,7 @@ async function saveBoard(uid: string, patch: {displayName?: string | null; autoC
     await refreshKnownBoards();
 }
 
-/**
- * The link as the backend reports it, plus the actions an operator can take
- * on it. Decides nothing itself: scanning, auto-connect and muting all
- * happen in the backend (link.rs). Only the address being typed is local to
- * each caller.
- */
+/** Decides nothing itself; scanning, auto-connect and muting happen in link.rs. */
 export function useConnection(): Connection {
     const state = useSyncExternalStore(subscribe, getSnapshot);
     const [draft, setDraft] = useState<string>(() => shared.history[0] ?? "");

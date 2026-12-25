@@ -52,8 +52,7 @@ function chip(record: CliRecord): {label: string; className: string} {
     }
 }
 
-/** The caller's folder and its process chain, outermost first, without
- * the CLI itself. */
+/** Folder and process chain, outermost first, without the CLI itself. */
 function Caller({record}: {record: CliRecord}) {
     const chain = record.process.slice(1, 4).reverse().join(" › ");
     return (
@@ -76,7 +75,6 @@ function Button({kind, onClick, children}: {kind: "primary" | "secondary" | "gho
     );
 }
 
-/** Whether the element's text is cut off, kept current as it resizes. */
 function useTruncated<T extends HTMLElement>(): [RefObject<T | null>, boolean] {
     const ref = useRef<T>(null);
     const [truncated, setTruncated] = useState(false);
@@ -193,8 +191,7 @@ export default function CliPanel() {
     const {records, status} = useSyncExternalStore(cliStore.subscribe, cliStore.getSnapshot);
     const navigation = useNavigation();
     const [filter, setFilter] = useState<Filter>("all");
-    // Rows flipped away from their default (waiting and streaming rows start
-    // open, finished ones closed).
+    // Rows flipped from their default (waiting and streaming open, finished closed).
     const [flipped, setFlipped] = useState<Set<string>>(new Set());
     const [now, setNow] = useState(Date.now());
 

@@ -1,25 +1,11 @@
-/**
- * Canvas drawing helpers shared by every timeline row. Plain canvas rather
- * than a charting library or SVG — matches how the app's other data-dense
- * widgets (the PFD, HUD) are hand-rolled against Carbon tokens rather than
- * pulled from a component library, and gives direct control over redraw
- * cost at the sample counts a dataflash log can produce.
- */
+/** Plain canvas, for control over redraw cost at dataflash sample counts. */
 
-/** Reads a CSS custom property's resolved value off `el` — respects
- * whichever theme is active, since `getComputedStyle` resolves `var()`
- * indirection through the cascade rather than needing it done again here.
- * Canvas's `strokeStyle`/`fillStyle` don't understand `var(...)` directly,
- * so this is the one indirection needed to keep row colors on theme
- * tokens instead of hardcoded hex. */
+/** Canvas styles don't understand `var(...)`. */
 export function cssVar(el: Element, name: string, fallback: string): string {
     const value = getComputedStyle(el).getPropertyValue(name).trim();
     return value || fallback;
 }
 
-/** A small categorical cycle for user-added rows, built from the same
- * palette `theme.css` already defines (`--color-blue-*`/`green-*`/etc.) —
- * not a new set of colors invented for this page. */
 const ROW_COLOR_TOKENS = [
     "--color-blue-50",
     "--color-green-40",
@@ -35,11 +21,7 @@ export function rowColorToken(index: number): string {
     return ROW_COLOR_TOKENS[index % ROW_COLOR_TOKENS.length];
 }
 
-/** Fixed pixel widths of `TimelineRow`'s label column (`w-40`) and
- * right-side button column (`w-8`) — kept here so the page's pointer/wheel
- * interaction math (which needs to know where each row's canvas region
- * starts and ends) stays in sync with the Tailwind classes actually used,
- * rather than two places independently guessing the same numbers. */
+/** Must match `TimelineRow`'s label (`w-40`) and button (`w-8`) columns. */
 export const ROW_LABEL_WIDTH_PX = 160;
 export const ROW_BUTTON_COL_WIDTH_PX = 32;
 
@@ -54,18 +36,10 @@ export function toX(scale: TimeScale, timeUs: number): number {
     return ((timeUs - scale.startUs) / span) * scale.width;
 }
 
-/** Draws a continuous line for one field, autoscaled to its own min/max
- * over the visible window — each row scales independently since two
- * fields sharing a row (not yet supported, but the draw routine doesn't
- * assume otherwise) rarely share a natural range. A `NaN` value breaks the
- * line rather than interpolating through it — that's a record which
- * didn't decode this field, not a real zero.
- *
- * Before the first valid sample and after the last, there's no data at
- * all — rather than leaving that stretch blank (easy to mistake for "flat
- * and boring" instead of "nothing was ever recorded here"), it's drawn as
- * a flat `neutral`-colored line held at the first/last known value, same
- * idiom as `drawState`'s leading/trailing fill. */
+/**
+ * Autoscaled to the visible window. `NaN` (a record that didn't decode) breaks the line. Before
+ * the first and after the last sample, a flat `neutral` line marks missing data.
+ */
 export function drawLine(
     ctx: CanvasRenderingContext2D,
     scale: TimeScale,
@@ -138,19 +112,10 @@ export function drawLine(
     }
 }
 
-/** Draws a value that holds until it changes as solid colored segments
- * rather than a line — the arm-state/mode idiom: you see *when* the value
- * changed and how long it held, not a jagged staircase line implying
- * interpolation between discrete states. `colorFor` maps a value to a
- * fill color.
- *
- * Only a segment *bounded by two records* is actually confirmed — the
- * state might have changed again at any point after the last one this log
- * happens to have, and nothing here knows what it was before the first.
- * Both of those (plus any `NaN` sample — a record that didn't decode this
- * field) render as `neutral` rather than assuming the nearest known value
- * already held or kept holding: "no data" reads as unknown, not as a
- * confident answer. */
+/**
+ * Held values as solid segments. Before the first record, after the last, and at `NaN` the
+ * state is unknown, so it's drawn `neutral`.
+ */
 export function drawState(
     ctx: CanvasRenderingContext2D,
     scale: TimeScale,
@@ -176,9 +141,6 @@ export function drawState(
     }
 }
 
-/** The vertical line every row (plus the console row) draws at the current
- * scrub position — the one thing tying every row's rendering to the same
- * instant. */
 export function drawPlayhead(ctx: CanvasRenderingContext2D, scale: TimeScale, height: number, playheadUs: number, color: string) {
     if (playheadUs < scale.startUs || playheadUs > scale.endUs) {
         return;
@@ -192,11 +154,10 @@ export function drawPlayhead(ctx: CanvasRenderingContext2D, scale: TimeScale, he
     ctx.stroke();
 }
 
-/** Resizes `canvas`'s backing store to its CSS size × device pixel ratio
- * (crisp on HiDPI) and returns a context already scaled so callers draw in
- * CSS pixels. Called every redraw — cheap relative to the drawing itself,
- * and avoids a stale backing-store size after the row stack itself
- * resizes (window resize, dock resize). */
+/**
+ * Scaled for HiDPI, so callers draw in CSS pixels. Called every redraw, which also handles
+ * resizes.
+ */
 export function prepareCanvas(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;

@@ -13,9 +13,7 @@ import {MotorCard, motorFunctionValues} from "./MotorMappingSection.tsx";
 
 interface FrameSetupPanelProps {
     live: Map<string, LiveParamEntry>;
-    /** Absent while disconnected, which turns the panel into a reference:
-     * picking a frame only shows it, with every motor's default output, for
-     * wiring with the vehicle powered off. */
+    /** Absent while disconnected, which makes the panel a wiring reference. */
     onSet?: (name: string, value: number) => Promise<number>;
 }
 
@@ -39,10 +37,10 @@ function findParam(groups: {params: ParamDef[]}[], name: string): ParamDef | nul
     return null;
 }
 
-/** What a tile or the big preview draws for one class/type: the frame from
- * its layout data, spin rings on; numbers only in the preview, where there's
- * room to read them. Scripted classes have no geometry, so they get the Code
- * icon. `typeValue` null is the class's own tile. */
+/**
+ * Numbers only fit in the big preview. Scripted classes have no geometry, so they get the Code
+ * icon. A null `typeValue` is the class's own tile.
+ */
 function DiagramContent({classValue, typeValue, numbers = false, highlight = null}: {classValue: number | null; typeValue: number | null; numbers?: boolean; highlight?: number | null}) {
     if (classValue === null) return null;
     if (SCRIPTED_FRAME_CLASSES.has(classValue)) {
@@ -83,26 +81,9 @@ function Tile({label, selected, disabled, size = "md", onClick, children}: TileP
 }
 
 /**
- * `FRAME_CLASS` (motor count/family) and `FRAME_TYPE` (X/plus/V/... layout)
- * — ArduCopter's equivalent of PX4's airframe picker, shown the way
- * QGroundControl's Frame Setup does: pictures instead of bare enum labels.
- * Every frame is drawn by `FrameDiagram` from ArduPilot's own layout data
- * (checked against its official diagrams at build time, see
- * scripts/build-motor-layouts.mjs), the same drawing the Servo page uses;
- * the 3 script-defined classes get the Code icon since they have no fixed
- * geometry to draw.
- *
- * Both params are `rebootRequired`, and every class/type tile only stages a
- * selection — nothing is written until the shared `Set Frame` button in the
- * preview is clicked, one interaction regardless of whether the picked class
- * has a `FRAME_TYPE` to go with it. Classes where `FRAME_TYPE` actually does
- * something (`FRAME_TYPE_APPLIES_FOR`) write both params together so `Set`
- * never leaves a stale type from a previous class in place.
- *
- * Without `onSet` (no vehicle) there's nothing to write, so the same picker
- * is a reference instead: it starts on Quad X, every class lands on a type
- * straight away, and a card per motor below the preview shows where it sits,
- * which way it spins, and the output ArduPilot drives it from by default.
+ * Tiles only stage a selection; `Set Frame` writes it, with `FRAME_TYPE` where it applies so no
+ * stale type is left behind. Without `onSet`, it's a reference showing each motor's position,
+ * spin and default output.
  */
 export default function FrameSetupPanel({live, onSet}: FrameSetupPanelProps) {
     const reference = onSet === undefined;
@@ -121,16 +102,12 @@ export default function FrameSetupPanel({live, onSet}: FrameSetupPanelProps) {
     const servoFunction = sheetState.status === "ready" ? findParam(sheetState.sheet.groups, "SERVO1_FUNCTION") : null;
     const motorFunction = useMemo(() => motorFunctionValues(servoFunction?.values ?? []), [servoFunction]);
 
-    // null = "not editing, showing the live value". Set by clicking any
-    // type-applicable class or type tile; cleared on Set or Cancel. A
-    // reference has no live value to fall back on, so it starts on Quad X.
+    // null = showing the live value. A reference has none, so it starts on Quad X.
     const [stagedClass, setStagedClass] = useState<number | null>(reference ? 1 : null);
     const [stagedType, setStagedType] = useState<string>(reference ? "1" : "");
     const [hot, setHot] = useState<number | null>(null);
 
-    // Types this class has a layout for that FRAME_TYPE actually documents —
-    // e.g. Y6B/Y6F only under Y6, BetaflightX/DJIX only where ArduPilot mixes
-    // them. The undocumented Quad values in the layout data aren't offered.
+    // Leaves out the undocumented Quad types in the layout data.
     const documentedTypes = (classValue: number) =>
         FRAME_TYPE_APPLIES_FOR.has(classValue)
             ? frameTypesFor(classValue).filter((t) => frameType?.values?.some((v) => v.value === t))
@@ -150,8 +127,8 @@ export default function FrameSetupPanel({live, onSet}: FrameSetupPanelProps) {
         if (FRAME_TYPE_APPLIES_FOR.has(value) && value === classRounded && typeRounded !== null) {
             setStagedType(String(typeRounded));
         } else if (reference) {
-            // Nothing to confirm here, so a class always lands on something
-            // to show: its X layout where it has one, as its own tile draws.
+            // Nothing to confirm in a reference, so go straight to a type: X where there is
+            // one.
             const types = documentedTypes(value);
             setStagedType(types.length === 0 ? "" : String(types.includes(1) ? 1 : types[0]));
         } else {
@@ -218,10 +195,8 @@ export default function FrameSetupPanel({live, onSet}: FrameSetupPanelProps) {
             {sheetState.status === "error" && <p className="text-label text-state-danger">{sheetState.message}</p>}
 
             {frameClass && (
-                // Sticky, so the staged frame, its type choice and Set stay in
-                // view while the class grid scrolls underneath. The type row
-                // lives in here, next to the preview, rather than below the
-                // class grid where a short window hid it entirely.
+                // Sticky, so the preview, types and Set stay in view while the class grid
+                // scrolls.
                 <div className="sticky top-0 z-10 flex items-start gap-4 border border-border-subtle bg-layer-01 p-4 shadow-[0_8px_16px_-8px_rgba(0,0,0,0.6)]">
                     <div className="flex h-44 w-44 shrink-0 items-center justify-center bg-background p-2">
                         <DiagramContent classValue={effectiveClass} typeValue={effectiveType} numbers highlight={hot} />

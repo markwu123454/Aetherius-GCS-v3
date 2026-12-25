@@ -34,24 +34,20 @@ function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-/** Resolved once and reused — every dragged-out file shows the same generic
- * app icon, there's no per-file preview. */
+/** Resolved once; every dragged-out file shows the generic app icon. */
 let dragIcon: Promise<string> | null = null;
 function resolveDragIcon(): Promise<string> {
     if (!dragIcon) dragIcon = resolveResource("icons/32x32.png");
     return dragIcon;
 }
 
-/** Extension → icon for a file row. Folder rows get `Folder`/`FolderOpen`
- * directly in `Row`, keyed off expand state rather than a name. */
 function fileIcon(name: string) {
     const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
     if (ext === "lua") return Script;
     return DocumentBlank;
 }
 
-/** "name.ext" -> "name copy.ext", incrementing ("name copy 2.ext", ...)
- * until a free name is found in `dir`. */
+/** "name.ext" -> "name copy.ext", "name copy 2.ext", ... */
 function nextDuplicateName(tree: FileTreeState, root: Root, dir: string, name: string): string {
     const dot = name.lastIndexOf(".");
     const base = dot > 0 ? name.slice(0, dot) : name;
@@ -74,9 +70,7 @@ interface InlineInputProps {
     initial: string;
     onSubmit: (name: string) => void;
     onCancel: () => void;
-    /** Selects only the text before the last "." on focus, leaving the
-     * extension untouched — matches how OS file explorers handle renaming a
-     * file, so typing immediately doesn't clobber ".lua" by accident. */
+    /** Leaves the extension unselected on focus, as OS file explorers do. */
     selectBaseName?: boolean;
 }
 
@@ -110,18 +104,15 @@ function InlineInput({initial, onSubmit, onCancel, selectBaseName}: InlineInputP
     );
 }
 
-/** Blocked if the name is already in `dir`'s (already-loaded) children, or
- * if that folder hasn't been loaded yet — a drop has to land somewhere its
- * contents are actually known, not somewhere still collapsed. */
+/** Also true if `dir` hasn't loaded, since its contents aren't known. */
 function hasCollision(tree: FileTreeState, root: Root, dir: string, name: string): boolean {
     return collisionKind(tree, root, dir, name) !== "none";
 }
 
-/** What (if anything) already sits at `dir/name` — `"unknown"` when that
- * folder hasn't loaded yet. Distinguishing file/dir matters because an
- * overwrite is only ever offered for a colliding *file*: overwriting a
- * folder would mean silently discarding whatever's inside it, which stays a
- * hard block regardless. */
+/**
+ * `"unknown"` when the folder hasn't loaded. Only files may be overwritten; overwriting a
+ * folder would silently discard its contents.
+ */
 function collisionKind(tree: FileTreeState, root: Root, dir: string, name: string): "none" | "file" | "dir" | "unknown" {
     const node = tree.nodes.get(nodeKey(root, dir));
     if (!node?.children) return "unknown";
@@ -130,11 +121,7 @@ function collisionKind(tree: FileTreeState, root: Root, dir: string, name: strin
     return existing.isDir ? "dir" : "file";
 }
 
-/** Structural validity only — a folder can't become its own child, and
- * dropping something back where it already is is a no-op. Name collisions
- * are handled separately, at drop time (see `collisionKind`), since a
- * colliding target is still a *valid* place to drop — it just needs the
- * user to confirm an overwrite rather than being refused outright. */
+/** Structural validity only; name collisions are handled at drop time (see `collisionKind`). */
 function canAcceptDrop(dragging: DragItem, destRoot: Root, destDir: string): boolean {
     if (dragging.isDir && dragging.root === destRoot) {
         if (destDir === dragging.path || destDir.startsWith(`${dragging.path}/`)) return false;
@@ -153,24 +140,20 @@ interface RowCtx {
     dragOverKey: string | null;
     setDragging: (item: DragItem | null) => void;
     setDragOverKey: (key: string | null) => void;
-    /** Clears the drop-target highlight after a short delay rather than
-     * immediately — the native-drag hover translation (see `onDragStart`)
-     * can deliver a stray `dragleave` right before the `dragenter` that
-     * should have followed it, and clearing on the spot would make the
-     * highlight flicker off exactly when it should still be showing. */
+    /**
+     * Delayed, because native drags can deliver a stray `dragleave` just before the next
+     * `dragenter`, which would flicker.
+     */
     scheduleDragOverKeyClear: (key: string) => void;
     onOpenFile: (root: Root, path: string) => void;
     startCreating: (root: Root, dir: string, kind: CreateKind) => void;
     startRenaming: (root: Root, path: string, isDir: boolean) => void;
     handleDrop: (destRoot: Root, destDir: string) => void;
     handleOsDrop: (destRoot: Root, destDir: string, files: FileList) => void;
-    /** Set right before a row starts an OS-native drag-out, so a drop that
-     * lands back on our own tree (an internal move, rather than a drop onto
-     * Explorer) can be told apart from a real Explorer import and finished
-     * as a move instead of a copy. Backed by a plain ref, not state — the
-     * browser's own dragstart/dragend cycle for that gesture gets cancelled
-     * immediately (see `onDragStart` below), so it can't be used to time
-     * when the native drag actually lands. */
+    /**
+     * Marks a native drag-out, so a drop back on our own tree is finished as a move rather than
+     * an import. A ref, because the browser's dragstart/dragend cycle is cancelled immediately.
+     */
     setLastNativeDrag: (item: DragItem | null) => void;
     handleDuplicate: (root: Root, path: string) => void;
     openMenu: (position: ContextMenuPosition, items: MenuItem[]) => void;
@@ -201,20 +184,16 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
     const isDirty = !isDir && ctx.dirtyPaths.has(nodeKey(root, path));
     const isRenaming = ctx.renaming?.root === root && ctx.renaming.path === path;
     const isDropTarget = ctx.dragOverKey === key;
-    // A drop landing on a file means "next to this file" — its parent is
-    // the real destination, same as it would be for a folder row.
+    // Dropping on a file means "next to this file".
     const dropDestDir = isDir ? path : parentPath(path);
     const paddingLeft = `${depth * 14 + 8}px`;
     const FileIcon = isDir ? null : fileIcon(name);
     const DirIcon = isDir ? (expanded ? FolderOpen : Folder) : null;
     const resolveAbsolutePath = root === "local" ? absoluteLocalPath : absoluteVehiclePath;
-    // "New ..." creates as a sibling of whatever was right-clicked, whether
-    // that's a folder (create inside it) or a file (create next to it).
+    // Inside a right-clicked folder, or next to a file.
     const newTargetDir = isDir ? path : parentPath(path);
 
-    // Copy Path / Reveal only make sense for a real entry, not the synthetic
-    // "/local" or "/vehicle" root row — and for `/vehicle`, "reveal" opens
-    // the local mirror cache copy, not anything on the aircraft itself.
+    // Not for the synthetic root rows. For `/vehicle`, "reveal" opens the local mirror copy.
     const pathMenuItems: MenuItem[] = isRoot
         ? []
         : [
@@ -313,15 +292,9 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
                 }}
                 onDragStart={(event) => {
                     event.stopPropagation();
-                    // Hands off to a native OS drag instead of the browser's
-                    // own — that's what lets the OS side of the drag land in
-                    // Explorer or another app. It replaces the browser drag
-                    // for this gesture entirely (native and HTML5 drag can't
-                    // both run at once), so an internal move has to be
-                    // reconstructed from the other side, in `handleOsDrop`,
-                    // using `lastNativeDrag` below. Skipped for the synthetic
-                    // "/local"/"/vehicle" root rows — there's no single real
-                    // entry there to hand the OS.
+                    // A native OS drag, so files can land in Explorer. It replaces the browser
+                    // drag, so internal moves are recovered in `handleOsDrop` via
+                    // `lastNativeDrag`.
                     if (!isRoot) {
                         event.preventDefault();
                         const item: DragItem = {root, path, name, isDir};
@@ -331,17 +304,12 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
                                 const [absPath, icon] = await Promise.all([resolveAbsolutePath(path), resolveDragIcon()]);
                                 await startDrag({item: [absPath], icon});
                             } catch {
-                                // Best-effort — failing to hand off to the OS shouldn't surface as an app error.
+                                // Best effort.
                             }
                         })();
                         return;
                     }
-                    // Firefox refuses to start a drag at all without
-                    // `setData` — Chromium is more lenient, but both need
-                    // `effectAllowed` set here for `dropEffect` on the target
-                    // to have any effect below. Only the root rows reach
-                    // this now; dragging those was never really meaningful,
-                    // left as-is since nothing depends on changing it.
+                    // Firefox won't start a drag without `setData`. Only root rows reach this.
                     event.dataTransfer.setData("text/plain", name);
                     event.dataTransfer.effectAllowed = "copyMove";
                     ctx.setDragging({root, path, name, isDir});
@@ -351,11 +319,8 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
                     ctx.setDragOverKey(null);
                 }}
                 onDragEnter={(event) => {
-                    // A drag carrying OS files (from Explorer) reports "Files"
-                    // in `types` from the first `dragenter` — `dataTransfer.files`
-                    // itself stays empty everywhere except `drop`, so `types` is
-                    // the only way to tell an OS drag apart from an internal one
-                    // before it lands.
+                    // `dataTransfer.files` is empty until `drop`, so `types` is the only early
+                    // sign of an OS drag.
                     if (event.dataTransfer.types.includes("Files")) {
                         event.preventDefault();
                         event.dataTransfer.dropEffect = "copy";
@@ -367,10 +332,8 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
                     }
                 }}
                 onDragOver={(event) => {
-                    // `preventDefault` alone doesn't reliably clear the
-                    // "no-drop" cursor — `dropEffect` has to be set on
-                    // every `dragover`, not just `dragenter`, since it's
-                    // read fresh each time the browser repaints the cursor.
+                    // `dropEffect` must be set on every `dragover`, or the "no-drop" cursor
+                    // stays.
                     if (event.dataTransfer.types.includes("Files")) {
                         event.preventDefault();
                         event.dataTransfer.dropEffect = "copy";
@@ -468,8 +431,7 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
 
 interface FileTreeProps {
     tree: FileTreeState;
-    /** Safe to list/open `/vehicle` — true only once its mirror has synced,
-     * not merely once the link is up (see `useVehicleScriptSync`). */
+    /** True only once the mirror has synced, not merely when the link is up. */
     vehicleConnected: boolean;
     vehicleSyncing: boolean;
     vehicleSyncError: string | null;
@@ -477,9 +439,7 @@ interface FileTreeProps {
     selected: OpenFile | null;
     dirtyPaths: Set<string>;
     onOpenFile: (root: Root, path: string) => void;
-    /** Fired for a file/folder (local or vehicle) that just got deleted,
-     * renamed, or moved away — lets the editor forget any model it had open
-     * under that path. */
+    /** Lets the editor forget any model open under that path. */
     onPathRemoved: (root: Root, path: string, isDir: boolean) => void;
 }
 
@@ -491,20 +451,9 @@ interface MoveHistoryEntry {
 }
 
 /**
- * Two lazy trees, `/local` and `/vehicle`, in one view. Moving a file within
- * a root is a rename; dragging across roots is a copy (upload/download) —
- * both go through the same `performMove`, which only tells them apart by
- * whether the source and destination roots match. Dragging files in from
- * outside the app (Explorer, another window) goes through `handleOsDrop`
- * instead, since the browser only hands over a name and content for those,
- * never a path to move — the one exception is a row we just handed off to a
- * native OS drag ourselves landing back on our own tree, which `handleOsDrop`
- * detects via `lastNativeDrag` and finishes through `performMove` instead, so
- * it's a real move (correct for folders too) rather than a read-and-recreate
- * copy. A name collision at the destination that collides with a *file*
- * offers to overwrite it (via `askOverwrite`'s modal); a collision with a
- * folder is always a hard block, since overwriting one could silently
- * discard everything inside it.
+ * Two lazy trees, `/local` and `/vehicle`. Dragging within a root moves; across roots copies.
+ * OS drops go through `handleOsDrop`. Colliding files can be overwritten after confirmation;
+ * folders never.
  */
 export default function FileTree({
     tree,
@@ -583,9 +532,7 @@ export default function FileTree({
         }
     };
 
-    /** The one place a same-root rename actually happens — a typed rename
-     * and a drag-drop move both funnel through this, so both get undo/redo
-     * for free and neither can drift from the other's bookkeeping. */
+    /** Typed renames and drag moves both go through here, so both get undo/redo. */
     const performRename = async (root: Root, from: string, to: string, isDir: boolean, overwrite: boolean, recordHistory: boolean) => {
         const rename = root === "local" ? renameLocal : renameVehicle;
         await rename(from, to, overwrite);
@@ -660,12 +607,7 @@ export default function FileTree({
         }
     };
 
-    /** Shared by an internal drag-drop reorder and a native OS drag we
-     * started ourselves landing back on our own tree (see `handleOsDrop`) —
-     * both are "move this item to `destDir`", they just differ in whether
-     * the source root matches the destination (a rename, going through
-     * `performRename`) or not (an upload/download, which is always a copy —
-     * the source is left in place). */
+    /** A rename within a root; across roots a copy that leaves the source in place. */
     const performMove = async (item: DragItem, destRoot: Root, destDir: string) => {
         if (!canAcceptDrop(item, destRoot, destDir)) return;
         const newPath = joinPath(destDir, item.name);
@@ -702,16 +644,11 @@ export default function FileTree({
         await performMove(item, destRoot, destDir);
     };
 
-    /** Files dropped in from outside the app (Explorer, another window) — the
-     * browser only ever hands over their name and content, never a path to
-     * move, so each one is read and re-created (or, on a confirmed overwrite,
-     * just rewritten) rather than moved. The one exception is a row we just
-     * handed off to a native OS drag ourselves (see `onDragStart`): if that
-     * lands back on our own tree instead of on Explorer, `lastNativeDrag` is
-     * matched against the dropped names first and, on a match, finished
-     * through `performMove` — a real rename, correct for folders too, rather
-     * than a read-and-recreate that would silently turn a dragged-back
-     * folder into an empty file. */
+    /**
+     * The browser gives only names and contents, so files are re-created. If the names match
+     * `lastNativeDrag`, it's our own row coming back: finish it as a move, or a folder would
+     * become an empty file.
+     */
     const handleOsDrop = async (destRoot: Root, destDir: string, files: FileList) => {
         const movedFrom = lastNativeDragRef.current;
         lastNativeDragRef.current = null;

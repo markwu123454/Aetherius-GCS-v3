@@ -12,7 +12,7 @@ const FILL_LAYER = "fence-fill";
 const OUTLINE_LAYER = "fence-outline";
 const VEHICLE_ZOOM = 15;
 
-// ── Real-time intersection check (works on [lon, lat] pairs) ──────────────
+// [lon, lat] pairs.
 
 function cross2d(
     o: [number, number], a: [number, number], b: [number, number],
@@ -48,8 +48,6 @@ function isSelfIntersectingCoords(coords: [number, number][]): boolean {
     return false;
 }
 
-// ── GeoJSON helpers ────────────────────────────────────────────────────────
-
 function polygonFeature(
     polygon: FencePolygon,
     isSelected: boolean,
@@ -67,7 +65,7 @@ function polygonFeature(
     };
 }
 
-/** `null` while the circle is still being placed — nothing to draw as a shape yet. */
+/** `null` while the circle is still being placed. */
 function circleFeature(
     circle: {center: {lat: number; lon: number} | null; edge: {lat: number; lon: number} | null},
     isSelected: boolean,
@@ -99,8 +97,6 @@ function buildFeatureCollection(
     return {type: "FeatureCollection", features};
 }
 
-// ── Component ─────────────────────────────────────────────────────────────
-
 interface GeofenceMapProps {
     fence: FenceApi;
     selfIntersectingIds: Set<number>;
@@ -108,13 +104,12 @@ interface GeofenceMapProps {
 
 export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapProps) {
     const {containerRef, mapRef, styleReady} = useBaseMap();
-    // vertexId → { marker, polygonId }
     const markersRef = useRef<Map<number, {marker: Marker; polygonId: number}>>(new Map());
-    // circleId → marker, kept in two maps since a circle has up to two handles
+    // Two maps, since a circle has up to two handles.
     const circleCenterMarkersRef = useRef<Map<number, Marker>>(new Map());
     const circleEdgeMarkersRef = useRef<Map<number, Marker>>(new Map());
     const vehicleMarkerRef = useRef<Marker | null>(null);
-    const hasCenteredRef = useRef(false);
+    const centeredOnRef = useRef<"standIn" | "fix" | null>(null);
     const vehicle = useVehicle();
 
     const fenceRef = useRef(fence);
@@ -123,8 +118,7 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
     const selfIntersectingRef = useRef(selfIntersectingIds);
     useEffect(() => { selfIntersectingRef.current = selfIntersectingIds; }, [selfIntersectingIds]);
 
-    // Click on empty map → add vertex to selected polygon, or place the
-    // selected circle's center/edge (whichever it's still waiting on).
+    // Adds a polygon vertex, or places the selected circle's center or edge.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return;
@@ -142,7 +136,6 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
         return () => { map.off("click", onClick); };
     }, [mapRef]);
 
-    // Add source + layers once style is ready.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -175,7 +168,6 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
         });
     }, [styleReady, mapRef]);
 
-    // Keep the FeatureCollection in sync with React state.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -192,7 +184,6 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
         fence.circles, fence.selectedCircleId,
     ]);
 
-    // Reconcile vertex markers.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -226,7 +217,6 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
                 const vertexId = vertex.id;
                 const polygonId = polygon.id;
 
-                // Live update of polygon shape and intersection color while dragging.
                 marker.on("drag", () => {
                     const src = map.getSource(SHAPE_SOURCE) as GeoJSONSource | undefined;
                     if (!src) return;
@@ -242,7 +232,6 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
                                 selfIntersectingRef.current.has(p.id),
                             );
                         }
-                        // This polygon: substitute the dragged vertex position.
                         const coords: [number, number][] = p.vertices.map(
                             (v): [number, number] =>
                                 v.id === vertexId ? [at.lng, at.lat] : [v.lon, v.lat],
@@ -284,7 +273,6 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
             }
         }
 
-        // Remove markers for vertices that no longer exist.
         for (const [id, {marker}] of markers) {
             if (!seen.has(id)) {
                 marker.remove();
@@ -293,10 +281,8 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
         }
     }, [mapRef, styleReady, fence.polygons]);
 
-    // Reconcile circle handles: a round center marker (drag to move the
-    // whole circle) and, once placed, a square edge marker (drag to any
-    // bearing/distance — the circle is just redrawn through wherever it
-    // lands, nothing snaps).
+    // Round center marker moves the whole circle; square edge marker sets the radius, at any
+    // bearing.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -349,8 +335,8 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
                     const at = centerMarker!.getLngLat();
                     const current = fenceRef.current.circles.find((c) => c.id === circleId);
                     if (!current?.center) return;
-                    // Translate the edge along with the center in the preview too,
-                    // so dragging relocates the circle instead of visibly reshaping it.
+                    // Move the edge too, so the preview relocates the circle instead of
+                    // resizing it.
                     const dLat = at.lat - current.center.lat;
                     const dLon = at.lng - current.center.lon;
                     const edge = current.edge
@@ -415,12 +401,17 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
         }
     }, [mapRef, styleReady, fence.circles]);
 
-    // Read-only vehicle dot.
+    // A stand-in position (the vehicle reporting 0,0) places the camera but gets no dot. The
+    // camera flies in once, and again on the first real fix after a stand-in.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady || !vehicle.position) return;
         const lngLat: LngLatLike = [vehicle.position.lon, vehicle.position.lat];
-        if (!vehicleMarkerRef.current) {
+        const isFix = vehicle.position.source === "gps";
+        if (!isFix) {
+            vehicleMarkerRef.current?.remove();
+            vehicleMarkerRef.current = null;
+        } else if (!vehicleMarkerRef.current) {
             const el = document.createElement("div");
             el.style.width = "14px";
             el.style.height = "14px";
@@ -433,8 +424,8 @@ export default function GeofenceMap({fence, selfIntersectingIds}: GeofenceMapPro
         } else {
             vehicleMarkerRef.current.setLngLat(lngLat);
         }
-        if (!hasCenteredRef.current) {
-            hasCenteredRef.current = true;
+        if (centeredOnRef.current === null || (centeredOnRef.current === "standIn" && isFix)) {
+            centeredOnRef.current = isFix ? "fix" : "standIn";
             map.easeTo({center: lngLat, zoom: VEHICLE_ZOOM, duration: 800});
         }
     }, [mapRef, styleReady, vehicle.position]);

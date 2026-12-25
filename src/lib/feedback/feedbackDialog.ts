@@ -4,8 +4,7 @@ import {EMPTY_DRAFT, type FeedbackDraft, type FeedbackKind} from "./feedback.ts"
 interface DialogState {
     /** `null` while closed. */
     kind: FeedbackKind | null;
-    /** Kept across close/reopen until the report is sent, so an accidental
-     * Escape or backdrop click doesn't throw away what was typed. */
+    /** Kept until sent, so an accidental Escape doesn't lose what was typed. */
     draft: FeedbackDraft;
 }
 
@@ -17,8 +16,6 @@ function set(next: DialogState) {
     for (const listener of listeners) listener();
 }
 
-/** Opens the one feedback dialog (mounted once in App) — from the Help menu
- * or the About page, which is why it's a store and not local state. */
 export function openFeedback(kind: FeedbackKind) {
     set({...state, kind});
 }
@@ -35,7 +32,6 @@ export function setFeedbackDraft(draft: FeedbackDraft) {
     set({...state, draft});
 }
 
-/** After a report has gone out: close and start the next one empty. */
 export function finishFeedback() {
     set({kind: null, draft: EMPTY_DRAFT});
 }

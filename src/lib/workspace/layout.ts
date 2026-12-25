@@ -23,54 +23,30 @@ export interface WorkspaceState {
     active: Record<DockArea, string | null>;
     sizes: Record<DockArea, number>;
     floating: FloatingWindow[];
-    /**
-     * Last known width/height per panel, independent of whether it's docked
-     * or currently floating at all — updated on every `float()` call (drag
-     * out of a dock, live resize, or a plain reopen). Unlike `floating`
-     * itself this *is* persisted: a size preference is worth keeping even
-     * though the open floating window it came from is not.
-     */
+    /** Last size per panel, docked or not. Persisted, unlike `floating`. */
     floatingSizes: Record<string, FloatingSize>;
-    /**
-     * Where each panel was when it was last closed, so reopening restores it.
-     * Only the `dock` half is persisted: a floating window is temporary, so
-     * after a restart a previously-floating panel has no memory and opens
-     * floating fresh.
-     */
+    /** Where each panel was when last closed. Only dock placements are persisted. */
     placements: Record<string, Placement>;
-    /**
-     * Every panel the layout has already accounted for. It is what separates a
-     * panel the operator deliberately closed from one added to the registry
-     * after this layout was saved.
-     */
+    /** Tells a panel the operator closed from one added after this layout was saved. */
     known: string[];
 }
 
 export const DEFAULT_SIZES: Record<DockArea, number> = {left: 320, right: 320, bottom: 260};
 export const MIN_SIZES: Record<DockArea, number> = {left: 180, right: 180, bottom: 120};
 /**
- * Ceiling on each dock's own resizable dimension (left/right width, bottom
- * height) — keeps a drag from eating most of the window. Left/right's cap is
- * deliberately picked below `MIN_BOTTOM_WIDTH` below: a side dock maxed out
- * still can't threaten bottom's own width floor, so the two never fight each
- * other under normal window sizes, only in the degenerate narrow-window case
- * `resizeDock` already has to fall back to `MIN_SIZES` for anyway.
+ * Left/right are capped below `MIN_BOTTOM_WIDTH` so a side dock can't squeeze out the bottom
+ * one.
  */
 export const MAX_SIZES: Record<DockArea, number> = {left: 480, right: 480, bottom: 520};
 /**
- * Floor on how much width the bottom dock keeps, enforced by capping left/
- * right's own resize (`useWorkspace.resizeDock`) rather than bottom's —
- * bottom's width is never dragged directly, it's just whatever's left of the
- * shell between left and right. Set at the same 48rem/768px threshold as
- * `ManualPanel`/`TelemetryPanel`'s own `@3xl` container breakpoint, so a
- * bottom dock always has genuine room for their side-by-side layout rather
- * than being technically wide enough on paper but visually cramped.
+ * Enforced by capping left/right's resize. Matches the `@3xl` breakpoint of
+ * `ManualPanel`/`TelemetryPanel`, so their side-by-side layout fits.
  */
 export const MIN_BOTTOM_WIDTH = 768;
 export const FLOATING_SIZE = {width: 380, height: 300};
 export const MIN_FLOATING_SIZE = {width: 220, height: 140};
 
-/** Where a panel with no placement history appears, near the panel launcher. */
+/** Near the panel launcher. */
 export const FLOATING_ORIGIN = {x: 16, y: 48};
 export const FLOATING_CASCADE = 24;
 
@@ -104,9 +80,8 @@ export function defaultState(): WorkspaceState {
 }
 
 /**
- * Rebuild a trustworthy state from whatever was in storage. Anything that does
- * not survive validation is dropped rather than repaired, so a corrupt or
- * outdated entry degrades to the default layout instead of throwing.
+ * Drops anything invalid rather than repairing it, so a corrupt entry falls back to the default
+ * layout.
  */
 function reconcile(raw: unknown): WorkspaceState {
     if (!raw || typeof raw !== "object") {
@@ -120,8 +95,7 @@ function reconcile(raw: unknown): WorkspaceState {
     for (const area of DOCK_AREAS) {
         for (const id of saved.docks?.[area] ?? []) {
             const panel = panelById(id);
-            // A panel's allowed docks can change in the registry after a layout
-            // was saved, so re-check rather than trusting the stored position.
+            // Allowed docks may have changed since the layout was saved.
             if (panel && !placed.has(id) && canDock(panel, area)) {
                 docks[area].push(id);
                 placed.add(id);
@@ -129,9 +103,7 @@ function reconcile(raw: unknown): WorkspaceState {
         }
     }
 
-    // Panels added to the registry since this layout was saved stay closed —
-    // they are discoverable through the panel launcher, and opening them is the
-    // operator's decision, not the layout's.
+    // Panels added since then stay closed until the operator opens them.
     const known = (saved.known ?? []).filter((id) => panelById(id));
     for (const panel of PANEL_DEFINITIONS) {
         if (!known.includes(panel.id)) {
@@ -177,7 +149,7 @@ function reconcile(raw: unknown): WorkspaceState {
                 : DEFAULT_SIZES[area];
     }
 
-    // Floating windows are deliberately not restored — they are temporary.
+    // Floating windows are deliberately not restored.
     return {docks, active, sizes, floating: [], floatingSizes, placements, known};
 }
 
@@ -193,7 +165,6 @@ export function loadState(): WorkspaceState {
 export function saveState(state: WorkspaceState): void {
     try {
         const {docks, active, sizes, floatingSizes, known} = state;
-        // Only dock placements survive a restart; floating ones are temporary.
         const placements = Object.fromEntries(
             Object.entries(state.placements).filter(([, placement]) => placement.kind === "dock"),
         );
@@ -202,6 +173,6 @@ export function saveState(state: WorkspaceState): void {
             JSON.stringify({docks, active, sizes, floatingSizes, placements, known}),
         );
     } catch {
-        // A full or unavailable storage quota must not take the workspace down.
+        // Full or unavailable storage must not take the workspace down.
     }
 }

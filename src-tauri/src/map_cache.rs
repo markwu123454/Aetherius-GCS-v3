@@ -1,12 +1,4 @@
-//! On-disk cache for map tiles (base layer + regional overlays), keyed by
-//! the tile's full request URL. Mirrors `scripting::vehicle_cache`'s shape —
-//! an `app_cache_dir()` subfolder, resolved fresh on every call rather than
-//! held open — but keyed by a hash of the URL instead of a relative path,
-//! since tile URLs contain characters no filesystem accepts directly.
-//!
-//! The frontend (`lib/map/tileCache.ts`) is what actually decides *when* a
-//! tile is worth fetching through here — this module only ever does what
-//! it's told: read a key, write a key, or reclaim space.
+//! On-disk map tile cache. `lib/map/tileCache.ts` decides when to use it.
 
 use std::{
     collections::hash_map::DefaultHasher,
@@ -26,9 +18,7 @@ fn map_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Tile URLs carry slashes, colons, and query strings — hashed down to a
-/// fixed-width hex name rather than sanitized, since sanitizing a URL into
-/// something filesystem-safe is more code than just not needing to.
+/// Hashed because URLs contain characters file names can't.
 fn tile_path(dir: &Path, url: &str) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     url.hash(&mut hasher);
@@ -39,15 +29,11 @@ fn tile_path(dir: &Path, url: &str) -> PathBuf {
 #[serde(rename_all = "camelCase")]
 pub struct CachedTile {
     bytes_b64: String,
-    /// Milliseconds since epoch the tile was last (re)written — the
-    /// frontend computes age against this itself rather than trusting a
-    /// pre-computed age from a clock that might not agree with the caller's.
+    /// Unix milliseconds of the last write.
     modified_ms: u64,
 }
 
-/// `None` on a cache miss — including "cache disabled", which the frontend
-/// never even calls this for, and "not present yet", which is the normal case
-/// for a tile requested for the first time.
+/// `None` on a cache miss.
 #[tauri::command]
 pub fn get_cached_tile(app: AppHandle, url: String) -> Result<Option<CachedTile>, String> {
     let dir = map_cache_dir(&app)?;
@@ -66,10 +52,7 @@ pub fn get_cached_tile(app: AppHandle, url: String) -> Result<Option<CachedTile>
     Ok(Some(CachedTile {bytes_b64: base64::engine::general_purpose::STANDARD.encode(bytes), modified_ms: modified}))
 }
 
-/// Writes the tile, then reclaims space if the cache is over
-/// `max_size_mb`. `bytes_b64` is base64 rather than a raw byte array — a
-/// couple hundred tiles a minute as JSON number arrays is needless IPC
-/// overhead a base64 string avoids.
+/// Base64 because JSON number arrays are slow over IPC.
 #[tauri::command]
 pub fn put_cached_tile(app: AppHandle, url: String, bytes_b64: String, max_size_mb: u64) -> Result<(), String> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(bytes_b64).map_err(|e| e.to_string())?;
@@ -78,11 +61,7 @@ pub fn put_cached_tile(app: AppHandle, url: String, bytes_b64: String, max_size_
     evict_to_cap(&dir, max_size_mb.saturating_mul(1024 * 1024))
 }
 
-/// Oldest-write-first eviction down to `max_bytes`. Not true LRU — a tile
-/// that's still on screen but hasn't been re-fetched looks just as "old" as
-/// one nobody has viewed in months — but re-panning back over it re-writes
-/// it and refreshes its mtime, and a tile cache's whole point is tiles you
-/// come back to are cheap to re-fetch anyway, so the gap is cosmetic.
+/// Evicts by write time, not true LRU: re-panning over a tile re-fetches it cheaply anyway.
 fn evict_to_cap(dir: &Path, max_bytes: u64) -> Result<(), String> {
     let mut entries: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
     let mut total: u64 = 0;
@@ -120,8 +99,6 @@ pub fn clear_map_cache(app: AppHandle) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())
 }
 
-/// Total bytes currently on disk — the Settings page's "312 MB cached"
-/// readout next to the Clear button.
 #[tauri::command]
 pub fn map_cache_size_bytes(app: AppHandle) -> Result<u64, String> {
     let dir = map_cache_dir(&app)?;

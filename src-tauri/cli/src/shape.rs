@@ -1,13 +1,12 @@
-//! Reply shapes, written once per command in a small TypeScript-like
-//! notation and turned into both `help`'s field list and `help --json`'s
-//! JSON Schema:
+//! Reply shapes in a small TypeScript-like notation, turned into `help`'s field list and `help
+//! --json`'s JSON Schema:
 //!
 //! ```text
 //! {changes: [{name: string, from: number}], dryRun: boolean, note: string?}
 //! ```
 //!
-//! Types are `string`, `number`, `integer`, `boolean` and `any`; `[T]` is an
-//! array of T; a trailing `?` means the value may be `null`.
+//! Types are `string`, `number`, `integer`, `boolean` and `any`; `[T]` is an array; a trailing
+//! `?` means nullable.
 
 use serde_json::{json, Map, Value};
 
@@ -116,8 +115,7 @@ pub fn to_json_schema(shape: &Shape) -> Value {
     }
 }
 
-/// One line per top-level field: the field's name (`[]` appended for an
-/// array) and its type, with nested objects flattened onto the same line.
+/// (name, type) per top-level field, with nested objects flattened onto the same line.
 pub fn help_lines(shape: &Shape) -> Vec<(String, String)> {
     match shape {
         Shape::Object(fields) => fields

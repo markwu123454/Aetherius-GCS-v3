@@ -4,35 +4,39 @@ export type FixType = "none" | "2d" | "3d" | "dgps" | "rtk-float" | "rtk-fixed";
 export const PREARM_TEXT_PREFIX = "PreArm: ";
 
 export interface PrearmReason {
-    /** With `PREARM_TEXT_PREFIX` already stripped — the panel shows the
-     * reason itself, not the tag ArduPilot uses to route it. */
+    /** Without `PREARM_TEXT_PREFIX`. */
     text: string;
+    /** Epoch ms when it was first reported, across consecutive check cycles. */
+    since: number;
 }
+
+/**
+ * `"gps"` is the vehicle's own fix. The others stand in while it reports 0,0: the computer's
+ * location, or SITL's default.
+ */
+export type PositionSource = "gps" | "device" | "sitl";
 
 export interface VehiclePosition {
     lat: number;
     lon: number;
-    /** Meters above home/origin, not above sea level. */
+    /** Meters above home, not sea level. */
     alt: number;
     /** Degrees, 0-359. */
     heading: number;
+    source: PositionSource;
 }
 
 export interface VehicleAttitude {
-    /** Degrees. Positive is right wing down. */
+    /** Degrees; positive is right wing down. */
     roll: number;
-    /** Degrees. Positive is nose up. */
+    /** Degrees; positive is nose up. */
     pitch: number;
-    /** Degrees, -180..180, from ATTITUDE's own `yaw` (EKF/AHRS heading) —
-     * not GPS course-made-good, which is meaningless while a disarmed
-     * vehicle is being hand-rotated rather than moving over the ground.
-     * Used to keep a body-anchored 3D overlay (e.g. the compass
-     * calibration coverage sphere) turning with the vehicle. */
+    /**
+     * Degrees, -180..180, from the EKF rather than GPS course, which is meaningless while the
+     * vehicle is rotated by hand.
+     */
     yaw: number;
-    /** Degrees/second, from ATTITUDE's rollspeed/pitchspeed/yawspeed — how
-     * fast the vehicle is currently rotating on each axis. Used to tell a
-     * vehicle at rest from one being handled, e.g. gating gyro calibration
-     * on actual stillness rather than trusting the operator. */
+    /** Degrees/second. Tells a vehicle at rest from one being handled. */
     rollRateDps: number;
     pitchRateDps: number;
     yawRateDps: number;
@@ -43,45 +47,38 @@ export interface HomePosition {
     lon: number;
 }
 
-/**
- * Resolved from HEARTBEAT's `mavtype` — grouped down to what the UI actually
- * treats differently (which icon to draw), not the full MAV_TYPE enum.
- */
+/** Only the kinds the UI treats differently. */
 export type VehicleKind = "plane" | "multirotor" | "other";
 
 export interface VehicleState {
     connected: boolean;
     armed: boolean;
     mode: string;
-    /** The numeric mode `mode` was formatted from — needed to send `setMode`, since ArduPilot's mode switch takes the raw code back, not the label. `null` until a HEARTBEAT has arrived. */
+    /** The raw code `mode` came from, which `setMode` needs. `null` until a HEARTBEAT. */
     customMode: number | null;
-    /** `null` until the first GLOBAL_POSITION_INT arrives. */
+    /**
+     * `null` until the first GLOBAL_POSITION_INT, and while a 0,0 report waits on the
+     * computer's location.
+     */
     position: VehiclePosition | null;
-    /** ArduPilot's own recorded home, not something the GCS infers locally. `null` until the first HOME_POSITION arrives. */
+    /** ArduPilot's recorded home. `null` until HOME_POSITION arrives. */
     home: HomePosition | null;
-    /** `null` until the first ATTITUDE arrives. */
     attitude: VehicleAttitude | null;
-    /** Meters/second over the ground. `null` until the first VFR_HUD arrives. */
+    /** m/s */
     groundspeed: number | null;
-    /** True airspeed from the pitot sensor, meters/second. Only meaningful on planes. `null` until the first VFR_HUD arrives. */
+    /** m/s, from the pitot sensor. Only meaningful on planes. */
     airspeed: number | null;
-    /** Meters/second, positive climbing. `null` until the first VFR_HUD arrives. */
+    /** m/s, positive climbing. */
     climbRate: number | null;
-    /** Throttle output, 0-100 percent. `null` until the first VFR_HUD arrives. */
+    /** 0-100 percent. */
     throttle: number | null;
-    /** `null` until the first HEARTBEAT arrives. */
     vehicleKind: VehicleKind | null;
     /**
-     * From the SYS_STATUS health bitmask: continuous, trustworthy, and the only
-     * prearm signal the status strip is allowed to render. `null` until the
-     * first SYS_STATUS arrives — unknown, which must not read as a failure.
+     * From SYS_STATUS, the only prearm signal the status strip may show. `null` is unknown,
+     * which must not read as a failure.
      */
     prearmPass: boolean | null;
-    /**
-     * `PreArm:` reasons ArduPilot reported on its most recent recheck cycle —
-     * replaced wholesale on every cycle rather than accumulated, so a reason
-     * that isn't repeated is gone immediately. Empty once `prearmPass` is true.
-     */
+    /** From the latest recheck cycle; empty once `prearmPass` is true. */
     prearmReasons: PrearmReason[];
     /** ARMING_CHECK categories the operator has switched off. */
     disabledChecks: string[];
@@ -89,28 +86,21 @@ export interface VehicleState {
     gps: {fix: FixType; satellites: number; hdop: number};
     link: {rssi: number; lossPercent: number};
     ekf: {ok: boolean; vibe: number};
-    /** WIND message: direction the wind is coming FROM (degrees) and horizontal
-     * speed (m/s). `null` until the first WIND message arrives. */
+    /** Degrees the wind comes FROM, and m/s. */
     wind: {dir: number; speed: number} | null;
-    /** NAV_CONTROLLER_OUTPUT: distance to the active waypoint (meters) and
-     * signed lateral cross-track error (meters). `null` until first message. */
+    /** Meters; `xtrackError` is signed. */
     nav: {wpDist: number; xtrackError: number} | null;
-    /** MISSION_CURRENT: sequence number of the active mission item. `null` until
-     * the first MISSION_CURRENT message arrives (typically once AUTO mode starts). */
+    /** `null` until MISSION_CURRENT arrives, typically once AUTO starts. */
     currentWp: number | null;
-    /** POWER_STATUS: FC 5V board rail and servo rail, both in volts. `null`
-     * until the first POWER_STATUS message arrives. */
+    /** FC 5V rail and servo rail, volts. */
     power: {boardVoltage: number; servoVoltage: number} | null;
-    /** AUTOPILOT_VERSION, requested once right after the first HEARTBEAT
-     * (ArduPilot doesn't push it unasked). `null` until that reply arrives. */
+    /** `null` until AUTOPILOT_VERSION is answered. */
     firmware: FirmwareVersionInfo | null;
-    /** Last packet of any kind, used to decide whether readings are stale. */
+    /** Last packet of any kind; decides staleness. */
     updatedAt: number;
 }
 
-/** ArduPilot's `FIRMWARE_VERSION_TYPE` — its own release-channel tag, not the
- * `.apj` manifest's `mav-firmware-version-type` string, though the two name
- * the same idea. */
+/** ArduPilot's `FIRMWARE_VERSION_TYPE`, not the `.apj` manifest's similar string. */
 export type FirmwareReleaseType = "dev" | "alpha" | "beta" | "rc" | "official" | "unknown";
 
 export interface FirmwareVersionInfo {
@@ -118,12 +108,9 @@ export interface FirmwareVersionInfo {
     minor: number;
     patch: number;
     releaseType: FirmwareReleaseType;
-    /** First 8 bytes of the build's git hash, hex-encoded. `null` if the
-     * board didn't report one. */
+    /** First 8 bytes, hex; `null` if not reported. */
     gitHash: string | null;
-    /** HW/board version straight off AUTOPILOT_VERSION — not resolved to a
-     * name here since the USB vendor/product match already gives a friendlier
-     * one when a board is plugged in. */
+    /** Raw from AUTOPILOT_VERSION; the USB match gives a friendlier name. */
     boardVersion: number;
     vendorId: number;
     productId: number;
@@ -158,30 +145,23 @@ export function releaseTypeLabel(type: FirmwareReleaseType): string {
     }
 }
 
-/** "V4.5.7 (Stable)". */
+/** "V4.5.7 (Stable)" */
 export function firmwareVersionLabel(fw: FirmwareVersionInfo): string {
     return `V${fw.major}.${fw.minor}.${fw.patch} (${releaseTypeLabel(fw.releaseType)})`;
 }
 
-/** A reading older than this is shown as stale rather than as a live value. */
+/** Milliseconds. */
 export const STALE_AFTER = 3_000;
 
 export type AlertLevel = "none" | "warn" | "danger";
 
 const SEVERITY: Record<AlertLevel, number> = {none: 0, warn: 1, danger: 2};
 
-/** The more serious of two levels. */
 export function worst(a: AlertLevel, b: AlertLevel): AlertLevel {
     return SEVERITY[a] >= SEVERITY[b] ? a : b;
 }
 
-/**
- * The worst thing the vehicle is currently reporting about itself.
- *
- * Deliberately says nothing about the link. Whether these readings are still
- * arriving is the connection's business, and combining the two here would mean
- * two different notions of "stale" — one for the chips and one for this.
- */
+/** Excludes link health, so there's only one notion of "stale". */
 export function alertLevel(state: VehicleState): AlertLevel {
     if (state.battery.percent <= 15 || state.gps.fix === "none") {
         return "danger";
@@ -197,7 +177,6 @@ export function alertLevel(state: VehicleState): AlertLevel {
 
 const EARTH_RADIUS_M = 6_371_000;
 
-/** Great-circle distance between two lat/lon points, in meters. */
 export function distanceMeters(a: {lat: number; lon: number}, b: {lat: number; lon: number}): number {
     const toRad = (deg: number) => (deg * Math.PI) / 180;
     const dLat = toRad(b.lat - a.lat);

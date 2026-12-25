@@ -1,39 +1,23 @@
 /**
- * Converts the FAA's Class B/C/D/E airspace shapefile into the arc-encoded
- * format the map loads at runtime.
+ * Converts the FAA's Class B/C/D/E shapefile into the arc-encoded format the map loads.
  *
- *   npm run build:airspace
- *   npm run build:airspace -- --inspect     # schema only, writes nothing
- *   npm run build:airspace -- --class=b,d   # limit to some classes
+ * npm run build:airspace
+ * npm run build:airspace -- --inspect # schema only, writes nothing
+ * npm run build:airspace -- --class=b,d # limit to some classes
  *
- * Why this is parameter *recovery* and not curve fitting
- * ------------------------------------------------------
- * The shapefile does not contain sampled curves that need approximating. It
- * contains exact circles that were densified at a fixed 1-milliradian angular
- * step — a Class D arrives as ~6,285 points regardless of its radius, and the
- * radii come back as 4.2, 4.4, 5.0nm once you measure them on the ellipsoid.
- * So the job is to recognise those runs and recover the parameters that
- * generated them, which is exact, rather than to fit circles to them, which
- * would not be.
+ * The source holds exact circles densified at 1 mrad steps, so this recovers their original
+ * parameters rather than fitting curves. Arcs cover ~93% of vertices; the rest (mostly offshore
+ * Class E6) stay as points.
  *
- * Measured over the 2026-07-09 cycle, 92.9% of all vertices lie on constant
- * turn-angle arc runs and 2.0% on straight runs. The remaining 5.1% — mostly
- * offshore Class E6, which really does follow non-geometric boundaries — has no
- * arc structure to recover and is kept as points. That fallback is cheap
- * precisely because it is rare, which in turn buys it a *tighter* simplify
- * tolerance than would be affordable if everything were points.
- *
- * Everything written is validated by expanding it back through the same module
- * the app renders with (src/airspace/expand.js) and comparing against the
- * original vertices. A residual is reported per class; nothing is taken on
- * trust from the fact that the fit converged.
+ * Output is validated by expanding it with the app's own src/lib/airspace/expand.js and
+ * comparing against the original vertices.
  */
 import {readdirSync, readFileSync, mkdirSync, writeFileSync, statSync} from "node:fs";
 import {join, relative, basename} from "node:path";
 import {fileURLToPath} from "node:url";
 import {open} from "shapefile";
 import geographiclib from "geographiclib-geodesic";
-import {expandRing} from "@/lib/airspace/expand.js";
+import {expandRing} from "../src/lib/airspace/expand.js";
 
 const geodesic = geographiclib.Geodesic.WGS84;
 
@@ -43,49 +27,37 @@ const OUT_DIR = join(ROOT, "public", "airspace");
 
 const NM = 1852;
 
-/* ── segmentation ─────────────────────────────────────────────────────── */
-
-/** Below this a turn is "no turn" and the run is straight. 1e-4 rad is two
- * orders of magnitude under the 1mrad densification step. */
+/** Two orders of magnitude under the 1 mrad densification step. */
 const STRAIGHT_RAD = 1e-4;
 
-/** How much the turn angle may drift within one arc run. Generous because the
- * local-metre approximation used for classification distorts slightly across a
- * large ring; the geodesic fit afterwards is what actually decides. */
+/**
+ * Allowed turn-angle drift in one arc run. Generous because local metres distort across a large
+ * ring; the geodesic fit decides.
+ */
 const TURN_REL_TOL = 0.1;
 
-/** Runs shorter than this are not worth a primitive — the arc costs six numbers
- * and the points would cost fewer. */
+/** Shorter runs cost less as points than as an arc's six numbers. */
 const MIN_RUN = 20;
 
-/* ── recovery ─────────────────────────────────────────────────────────── */
-
-/** A recovered arc must reproduce every one of its own source vertices to
- * within this, or it is rejected and the run falls back to points. */
+/** Arcs that miss any source vertex by more than this fall back to points. */
 const ARC_ACCEPT_M = 0.5;
 
-/** Points used to fit a centre. The run may have thousands; a few dozen spread
- * across it pin a circle exactly as well, and the fit is O(iterations × this).
- * Acceptance is then checked against every vertex, not against these. */
+/** Fitted on a sample for speed; acceptance checks every vertex. */
 const FIT_SAMPLES = 48;
 
-/** Snap a recovered radius onto the 0.1nm grid the FAA writes regulations in,
- * but only when it is already this close — a genuine 4.37nm boundary must not
- * be rounded to 4.4nm just because most of its neighbours are. */
+/**
+ * Snap to the FAA's 0.1nm grid only when already this close, so a genuine 4.37nm radius
+ * survives.
+ */
 const RADIUS_SNAP_M = 1.0;
 
-/** Simplify tolerance for runs kept as points, in metres. Tighter than the
- * 1.11m a whole-dataset Douglas-Peucker pass could afford, which is the payoff
- * for arcs absorbing ~93% of the vertices: what is left is small enough to
- * keep at higher fidelity. */
+/** Affordably tight because arcs absorb ~93% of the vertices. */
 const POINTS_TOLERANCE_M = 0.25;
 
 const COORD_PRECISION = 7;
 const NULL_ALTITUDE = -9998;
 
-/** Features put through the full expand-and-compare check. Capped because that
- * check is quadratic in vertex count; the analytic per-primitive validation
- * runs on everything. */
+/** Capped because the check is quadratic in vertex count. */
 const END_TO_END_SAMPLE = 40;
 
 const KEPT_FIELDS = [
@@ -101,8 +73,6 @@ const classFilter = args
     ?.slice("--class=".length)
     .split(",")
     .map((c) => c.trim().toUpperCase());
-
-/* ── small helpers ────────────────────────────────────────────────────── */
 
 const round = (v, p = COORD_PRECISION) => Number(v.toFixed(p));
 
@@ -120,9 +90,10 @@ function rings(coordinates, depth) {
     return depth === 1 ? [coordinates] : coordinates.flatMap((c) => rings(c, depth - 1));
 }
 
-/** Local equirectangular metres about the ring centroid. Used only to classify
- * turn angles — fitting circles in raw degrees would be wrong, since a ground
- * circle is an ellipse in lon/lat. */
+/**
+ * Local equirectangular metres, for classifying turns only: a ground circle is an ellipse in
+ * lon/lat.
+ */
 function toLocalMetres(ring) {
     let lon0 = 0;
     let lat0 = 0;
@@ -148,7 +119,6 @@ function turnAngles(points) {
     return turns;
 }
 
-/** Splits a ring into `{kind, start, end}` runs — "arc", "line" or "points". */
 function segmentRing(localPoints) {
     const n = localPoints.length;
     if (n < MIN_RUN + 3) return [{kind: "points", start: 0, end: n - 1}];
@@ -159,17 +129,13 @@ function segmentRing(localPoints) {
     const push = (kind, start, end) => {
         if (end <= start) return;
         const previous = runs[runs.length - 1];
-        // Coalesce, so a ring does not end up with hundreds of adjacent
-        // two-vertex point runs each paying a primitive's overhead.
+        // Coalesce, so adjacent two-vertex runs don't each pay a primitive's overhead.
         if (previous && previous.kind === kind && previous.end === start) previous.end = end;
         else runs.push({kind, start, end});
     };
 
-    // `turns[i]` is the turn *at* vertex i, so a run of turn indices [i, j)
-    // spans vertices [i-1, j]. Runs must therefore chain from a cursor rather
-    // than each deriving its own start from i — deriving it independently
-    // overlaps consecutive runs by one vertex, which both double-counts that
-    // vertex and stops adjacent runs from ever coalescing.
+    // Turn indices [i, j) span vertices [i-1, j]. Runs chain from a cursor: deriving each start
+    // from i would overlap by one vertex and block coalescing.
     let cursor = 0;
     let i = 1;
 
@@ -189,16 +155,13 @@ function segmentRing(localPoints) {
     return runs;
 }
 
-/* ── geodesic circle recovery ─────────────────────────────────────────── */
-
 function sampleIndices(start, end, count) {
     const span = end - start;
     if (span <= count) return Array.from({length: span + 1}, (_, k) => start + k);
     return Array.from({length: count}, (_, k) => start + Math.round((k * span) / (count - 1)));
 }
 
-/** Kasa algebraic fit in local metres — only ever the starting guess for the
- * geodesic refinement below, so its small-radius bias does not matter. */
+/** Kasa fit, only an initial guess, so its small-radius bias doesn't matter. */
 function planarCentre(points, indices) {
     let Sx = 0, Sy = 0, Sxx = 0, Syy = 0, Sxy = 0, Sxz = 0, Syz = 0, Sz = 0;
     for (const i of indices) {
@@ -222,12 +185,7 @@ function geodesicDistance(centre, point) {
     return geodesic.Inverse(centre[1], centre[0], point[1], point[0]).s12;
 }
 
-/**
- * Refines a centre by pattern search on the spread of geodesic radii. A
- * spherical model leaves ~40m of apparent spread on a 5nm circle — the
- * meridional and prime-vertical curvatures differ by ~0.3% — so this has to run
- * on the ellipsoid or the whole exercise is pointless.
- */
+/** Must run on the ellipsoid: a spherical model leaves ~40m of spread on a 5nm circle. */
 function refineCentre(ringLonLat, indices, initial) {
     const spread = (centre) => {
         let min = Infinity;
@@ -263,17 +221,12 @@ function bearingFrom(centre, point) {
     return geodesic.Inverse(centre[1], centre[0], point[1], point[0]).azi1;
 }
 
-/**
- * Recovers `["a", …]` for a run, or null if the result does not reproduce every
- * source vertex within ARC_ACCEPT_M. Rejection is the normal path for anything
- * that merely looked arc-like to the turn-angle classifier.
- */
+/** Returns null for runs that only looked arc-like to the classifier. */
 function recoverArc(ringLonLat, localPoints, run) {
     const indices = sampleIndices(run.start, run.end, FIT_SAMPLES);
     const planar = planarCentre(localPoints, indices);
     if (!planar) return null;
 
-    // Local metres back to lon/lat for the initial guess.
     let lon0 = 0;
     let lat0 = 0;
     for (const [lon, lat] of ringLonLat) {
@@ -291,8 +244,6 @@ function recoverArc(ringLonLat, localPoints, run) {
     for (const i of indices) radius += geodesicDistance(centre, ringLonLat[i]);
     radius /= indices.length;
 
-    // Snap onto the 0.1nm grid regulations are written in, but only if already
-    // within a metre of it.
     const snapped = Math.round((radius / NM) * 10) / 10 * NM;
     if (Math.abs(snapped - radius) <= RADIUS_SNAP_M) radius = snapped;
 
@@ -312,11 +263,8 @@ function recoverArc(ringLonLat, localPoints, run) {
 
     const arc = ["a", round(centre[0]), round(centre[1]), round(radius, 3), round(startBearing, 6), round(sweep, 6)];
 
-    // Accept only if the recovered circle passes through every vertex of the
-    // run, not just the 48 it was fitted on. Checked analytically — the true
-    // error of an arc is how far each vertex sits off the recovered radius,
-    // whereas expanding it first and measuring against the tessellation would
-    // mostly report the tessellation step.
+    // Checked against the radius analytically; expanding first would mostly measure the
+    // tessellation step.
     let deviation = 0;
     for (let i = run.start; i <= run.end; i++) {
         const offset = Math.abs(geodesicDistance([arc[1], arc[2]], ringLonLat[i]) - radius);
@@ -326,8 +274,6 @@ function recoverArc(ringLonLat, localPoints, run) {
 
     return {arc, deviation};
 }
-
-/* ── points fallback ──────────────────────────────────────────────────── */
 
 function segmentDistance(p, a, b) {
     let [x, y] = a;
@@ -345,13 +291,8 @@ function segmentDistance(p, a, b) {
 }
 
 /**
- * Douglas-Peucker over `points[run.start..run.end]`, returning the indices it
- * keeps. Indices rather than positions so the caller can pull the matching
- * lon/lat out of the original ring while measuring deviation in local metres.
- *
- * Explicit stack, not recursion: rings here run to six figures of vertices, and
- * near-collinear input is exactly the shape that makes the recursive form
- * descend one level per point and overflow.
+ * Douglas-Peucker, returning kept indices. Explicit stack: near-collinear rings with 100k+
+ * vertices would overflow recursion.
  */
 function simplifyIndices(points, run, toleranceMetres) {
     const first = run.start;
@@ -385,16 +326,7 @@ function simplifyIndices(points, run, toleranceMetres) {
     return indices;
 }
 
-/* ── validation ───────────────────────────────────────────────────────── */
-
-/**
- * Worst distance from any original vertex to the rebuilt ring, in metres.
- *
- * Measured point-to-*segment*, not point-to-point: the rebuilt ring has its own
- * vertices in different places, so nearest-vertex would report the tessellation
- * step rather than any real error. Uses a local metre scale at the ring's
- * latitude, which is ample for an error metric.
- */
+/** Point-to-segment, not point-to-point, which would report the tessellation step. */
 function maxDeviation(original, rebuilt) {
     if (rebuilt.length < 2) return Infinity;
     const kx = Math.cos((original[0][1] * Math.PI) / 180) * 111320;
@@ -415,10 +347,6 @@ function maxDeviation(original, rebuilt) {
     return worst;
 }
 
-/* ── encoding ─────────────────────────────────────────────────────────── */
-
-/** Worst distance, in metres, from the run's own vertices to the polyline
- * `kept` that will stand in for them. */
 function polylineDeviation(localPoints, run, keptIndices) {
     let worst = 0;
     let segment = 0;
@@ -458,10 +386,8 @@ function encodeRing(ring, stats) {
             }
             stats.rejected++;
         } else if (run.kind === "line") {
-            // A run can pass the per-vertex straightness test and still bow
-            // measurably: 200 vertices each turning just under STRAIGHT_RAD
-            // accumulate about a degree of bend. Validate the chord actually
-            // stands in for the run before collapsing it to one point.
+            // 200 vertices each turning just under STRAIGHT_RAD still bend about a degree, so
+            // check the chord.
             const deviation = polylineDeviation(localPoints, run, [run.start, run.end]);
             if (deviation <= POINTS_TOLERANCE_M) {
                 note(deviation);
@@ -473,7 +399,6 @@ function encodeRing(ring, stats) {
             stats.rejected++;
         }
 
-        // Everything else, plus any arc that failed validation.
         const kept = simplifyIndices(localPoints, run, POINTS_TOLERANCE_M);
         note(polylineDeviation(localPoints, run, kept));
 
@@ -502,8 +427,6 @@ function cleanProperties(raw) {
     }
     return properties;
 }
-
-/* ── driver ───────────────────────────────────────────────────────────── */
 
 async function readFeatures(shpPath) {
     const features = [];
@@ -591,13 +514,8 @@ async function main() {
                 ),
             };
 
-            // Every primitive is validated analytically above. Independently of
-            // that, push a sample of whole features back through the expander
-            // the app actually renders with and measure the result against the
-            // original vertices — that is the only check that would catch the
-            // encoder and the decoder agreeing with each other but not with the
-            // source. It is sampled because it is O(vertices x rebuilt) and the
-            // analytic pass already covers everything.
+            // Independent of the analytic checks: catches the encoder and decoder agreeing with
+            // each other but not the source.
             if (endToEnd.checked < END_TO_END_SAMPLE) {
                 endToEnd.checked++;
                 polygons.forEach((polygon, pi) => {
@@ -664,7 +582,7 @@ async function main() {
         console.log(`  ${stats.rejected.toLocaleString()} arc candidates rejected on validation → points`);
     }
     console.log(
-        `end-to-end: ${endToEnd.checked} features re-expanded through src/airspace/expand.js, ` +
+        `end-to-end: ${endToEnd.checked} features re-expanded through src/lib/airspace/expand.js, ` +
         `worst ${endToEnd.worst.toFixed(3)} m${endToEnd.worstName ? ` (${endToEnd.worstName})` : ""}`,
     );
     if (cycle) console.log(`cycle ${cycle}`);

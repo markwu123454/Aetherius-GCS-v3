@@ -106,19 +106,15 @@ pub async fn send_sync(
     outcome
 }
 
-/// How a command ended that, if it succeeds, can take the vehicle off the
-/// air before its ack gets back.
+/// Outcome of a command whose success can take the vehicle off the air before its ack arrives.
 pub enum AckOrSilence {
     Ack(MavResult),
-    /// No ack, but the vehicle stopped sending heartbeats — it acted on the
-    /// command (a reboot) and the ack was lost on the way out.
+    /// No ack, but heartbeats stopped: the vehicle acted and the ack was lost.
     Silent,
 }
 
-/// `send_sync` for a command whose success silences the vehicle (reboot).
-/// Between attempts, a vehicle that has stopped sending heartbeats counts
-/// as having acted on it rather than as a reason to retry: a retry then
-/// would land on the freshly booted vehicle and reboot it a second time.
+/// Lost heartbeats between attempts count as success: a retry would reboot the freshly booted
+/// vehicle again.
 pub async fn send_expecting_silence(
     app: &AppHandle,
     command: MavCmd,
@@ -218,11 +214,8 @@ pub fn on_ack(app: &AppHandle, data: &COMMAND_ACK_DATA) {
         }),
     );
 
-    // A long-running command (gyro calibration, others like it) acks
-    // MAV_RESULT_IN_PROGRESS immediately and sends the real accepted/failed
-    // result later, for the same command id — resolving the pending sender
-    // here would hand send_sync's caller that placeholder instead of the
-    // actual outcome. Leave it pending and wait for the terminal ack.
+    // Long-running commands ack IN_PROGRESS first and send the real result later under the same
+    // command id, so keep waiting.
     if matches!(data.result, MavResult::MAV_RESULT_IN_PROGRESS) {
         return;
     }

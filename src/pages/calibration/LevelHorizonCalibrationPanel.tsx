@@ -4,12 +4,10 @@ import type {LiveParamEntry} from "@/lib/params/liveParams.ts";
 import type {VehicleKind} from "@/lib/vehicle/vehicle.ts";
 import {useLevelCalibration} from "@/lib/calibration/useLevelCalibration.ts";
 
-/** Same stillness gate as `GyroCalibrationPanel` — level runs a full gyro
- * calibration first, so it needs the vehicle at least that still. */
+/** Same as `GyroCalibrationPanel`: level runs a gyro calibration first. */
 const STILL_THRESHOLD_DPS = 2;
 
-/** ArduPilot's `HAL_INS_TRIM_LIMIT_DEG`: `_calculate_trim` rejects any
- * resulting trim beyond this on either axis. */
+/** ArduPilot's `HAL_INS_TRIM_LIMIT_DEG`; larger trims are rejected. */
 const TRIM_LIMIT_DEG = 10;
 
 function degrees(live: Map<string, LiveParamEntry>, name: string): number | null {
@@ -27,13 +25,8 @@ interface LevelHorizonCalibrationPanelProps {
 }
 
 /**
- * Level horizon — saves the board's tilt relative to the frame as
- * AHRS_TRIM_X/Y; see `useLevelCalibration` for the command itself.
- *
- * The button is gated on what ArduPilot would otherwise reject after a
- * multi-second gyro run: armed, moving, or tilted past the 10° trim limit.
- * The trim limit is checked against the live attitude, which already has the
- * current trim applied — so it is a close guide, not ArduPilot's exact test.
+ * Gated on what ArduPilot would only reject after several seconds: armed, moving, or past the
+ * trim limit. The live attitude includes the current trim, so the limit check is approximate.
  */
 export default function LevelHorizonCalibrationPanel({live, vehicleKind}: LevelHorizonCalibrationPanelProps) {
     const vehicle = useVehicle();

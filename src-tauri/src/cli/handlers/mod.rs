@@ -1,6 +1,5 @@
-//! One function per command. Each checks what it can up front, calls
-//! `ctx.authorize` (with what the panel should show if it asks), then does
-//! the work and returns the reply's `data`.
+//! One function per command: check up front, call `ctx.authorize`, do the work, return the
+//! reply's `data`.
 
 mod analysis;
 mod expr;
@@ -55,8 +54,7 @@ pub async fn run(ctx: &Ctx) -> CliResult {
     }
 }
 
-/// What a command asks approval for when there's nothing more specific to
-/// show than the command itself.
+/// Approval details for commands with nothing more specific to show.
 pub fn plain() -> Value {
     json!({"kind": "command"})
 }
@@ -115,7 +113,7 @@ async fn status(ctx: &Ctx) -> CliResult {
         link.available.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|l| &l.address == address).map(|l| l.label.clone())
     });
     let shown_endpoint = endpoint.as_deref().map(|e| {
-        // `serial:COM5:115200` reads better as COM5.
+        // `serial:COM5:115200` → `COM5`
         e.strip_prefix("serial:").map(|rest| rest.split(':').next().unwrap_or(rest).to_string()).unwrap_or_else(|| e.to_string())
     });
 

@@ -21,18 +21,12 @@ function formatDuration(seconds: number): string {
     return `${Math.floor(whole / 60)}m ${whole % 60}s`;
 }
 
-/** Seconds since the Unix epoch for 1980-01-01T00:00:00Z — the FAT
- * filesystem's default/uninitialized timestamp. A board that's never had a
- * GPS fix (no other UTC time source) free-runs its RTC from this default
- * rather than reporting `0`, so `LOG_ENTRY.time_utc` comes back as this
- * value (or a few seconds/minutes past it) instead of a real recorded
- * time — worth treating the same as "unknown" rather than showing a
- * misleadingly specific-looking 1980 date. */
+/**
+ * 1980-01-01, the FAT default. Without a GPS fix the board's clock runs from here, so times
+ * near it mean "unknown".
+ */
 const FAT_EPOCH_UTC_SECONDS = 315_532_800;
-/** How far past the FAT default still counts as "never got a real fix" —
- * generous on purpose, since the RTC keeps ticking from that default for
- * as long as the board stays powered before a fix (or a log close) ever
- * happens. */
+/** Generous, since the clock keeps ticking from the default until a fix. */
 const FAT_EPOCH_GRACE_SECONDS = 24 * 60 * 60;
 
 function formatTime(timeUtc: number): string {
@@ -94,20 +88,10 @@ function LogRow({entry, downloading, progress, savedPath, onDownload, onCancel, 
 }
 
 interface LogsPageProps {
-    /** Opens Log Analysis for a downloaded log's local path. Left
-     * undefined has the same effect as no log being downloaded yet — no
-     * row shows an Analyze button — since there's nothing to analyze
-     * without somewhere to send the request. */
+    /** Without it, no row shows an Analyze button. */
     onAnalyze?: (path: string) => void;
 }
 
-/**
- * Lists dataflash logs off the vehicle and downloads them to local disk.
- * Once a log is on disk, its row's Analyze button opens Log Analysis
- * (`LogAnalysisPage`) on it — see `logs/analysis.rs` for the parsing this
- * feeds. Open… does the same for any log file already on disk, which is all
- * this page can do with no vehicle connected.
- */
 export default function LogsPage({onAnalyze}: LogsPageProps) {
     const connection = useConnection();
     const connected = connection.status === "connected";
@@ -121,7 +105,7 @@ export default function LogsPage({onAnalyze}: LogsPageProps) {
                 multiple: false,
                 filters: [{name: "Dataflash log", extensions: ["bin", "BIN"]}],
             });
-            if (!path || Array.isArray(path)) return; // user cancelled
+            if (!path || Array.isArray(path)) return;
             onAnalyze?.(path);
         } catch (error) {
             setOpenError(error instanceof Error ? error.message : String(error));
@@ -143,10 +127,7 @@ export default function LogsPage({onAnalyze}: LogsPageProps) {
         </div>
     );
 
-    // Scans on load rather than waiting for a manual Refresh click — both
-    // the vehicle's own listing and what's already on disk for it (see
-    // `logsStore.ts`), so a log downloaded in an earlier session shows as
-    // saved the moment this page is worth showing at all.
+    // Includes logs downloaded in earlier sessions.
     useEffect(() => {
         if (connected) {
             void logs.refresh();

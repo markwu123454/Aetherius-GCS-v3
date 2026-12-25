@@ -1,9 +1,8 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod cli;
 mod commands;
+mod device_location;
 mod dispatch;
 mod fence;
 mod firmware;
@@ -46,12 +45,9 @@ pub fn run() {
                 .decorations(false)
                 .center()
                 .build()?;
-            // One-time move of any log downloaded before per-vehicle
-            // folders existed (see `vehicle_profile.rs`) — a no-op on
-            // every run after the first.
+            // One-time move of logs downloaded before per-vehicle folders existed.
             vehicle_profile::migrate_legacy_logs(app.handle());
-            // Scanning and auto-connect run in the backend from launch, not
-            // from whichever React component happens to be mounted.
+            // Runs from launch, independent of which React component is mounted.
             link::start_link_manager(app.handle().clone());
             Ok(())
         })
@@ -81,6 +77,7 @@ pub fn run() {
             link::disconnect_link,
             link::link_state,
             system_info::system_info,
+            device_location::device_location,
             link::refresh_links,
             link::reboot_link,
             vehicle_command::send_vehicle_command,

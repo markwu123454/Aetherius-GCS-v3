@@ -1,11 +1,5 @@
-//! Per-vehicle persistent storage: which directory a connected board's own
-//! data (dataflash logs today, more later just by adding sibling folders)
-//! lives under, and the small metadata file (`fc.json`) that directory can
-//! hold — a display name today, room to grow. Keyed off
-//! `AUTOPILOT_VERSION`'s hardware UID (`VehicleSnapshot::board_uid`, set in
-//! `telemetry/autopilot_version.rs`), not `sysid` — that's just the
-//! configurable `SYSID_THISMAV` parameter and collides constantly across
-//! different vehicles left at its default.
+//! Per-vehicle storage: each board's folder and its `fc.json`. Keyed by hardware UID, since
+//! `sysid` is often left at its default and collides.
 
 use std::{
     fs,
@@ -17,28 +11,18 @@ use tauri::{AppHandle, Manager};
 
 use crate::link::LinkState;
 
-/// Folder name used when the connected board hasn't reported a UID (yet,
-/// or ever — very old firmware predates both `uid` and `uid2`) — a real
-/// bucket rather than refusing to save that vehicle's data.
+/// For boards that haven't reported a UID; very old firmware never does.
 const UNKNOWN_VEHICLE_DIR: &str = "unknown";
 
-/// A board's directory by explicit UID — `$APPDATA/<uid-hex>/`. Created if
-/// it doesn't exist yet. The primitive every other lookup here goes
-/// through: knowing a UID is enough, no live link required, which is what
-/// lets a board's profile be read or written before it's ever been
-/// connected to (see `get_board_profile`/`set_board_profile`), from just a
-/// USB scan's derived UID.
+/// `$APPDATA/<uid-hex>/`, created if missing. Needs no live link, so a board known only from a
+/// USB scan works too.
 pub fn dir_for_uid(app: &AppHandle, uid: &str) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join(uid);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
-/// The directory the currently connected vehicle's own data lives under, or
-/// `$APPDATA/unknown/` if it hasn't reported a UID. Doesn't require a link
-/// itself — callers needing "must be connected" (like `download_log`)
-/// already check that via `logs::current_link` before reaching here; this
-/// only cares whether a UID happens to be known.
+/// `$APPDATA/unknown/` without a UID. Doesn't check for a link.
 pub fn vehicle_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let uid = {
         let link = app.state::<LinkState>();
@@ -52,11 +36,7 @@ pub fn vehicle_dir(app: &AppHandle) -> Result<PathBuf, String> {
 #[serde(rename_all = "camelCase")]
 pub struct VehicleProfile {
     pub display_name: Option<String>,
-    /// Connect to this board automatically (on launch, or when it's
-    /// plugged in while disconnected) whenever `link::scan_links` can
-    /// derive its UID from the USB serial number and match it here — see
-    /// `link::chibios_uid_from_serial`. `#[serde(default)]` so a profile
-    /// written before this field existed still loads instead of failing.
+    /// Matched by the UID `link::scan_links` derives. Defaults so older profiles still load.
     #[serde(default)]
     pub auto_connect: bool,
 }
@@ -65,12 +45,8 @@ fn profile_path_for_uid(app: &AppHandle, uid: &str) -> Result<PathBuf, String> {
     Ok(dir_for_uid(app, uid)?.join("fc.json"))
 }
 
-/// Reads a board's stored profile by UID — a default (empty) one if
-/// nothing's been saved for it yet, not an error, since "no profile saved
-/// yet" is the ordinary state for a board seen for the first time. Explicit
-/// UID rather than "whichever vehicle is currently connected": the
-/// Connect dropdown needs to read/write a scanned board's profile before
-/// any link exists at all.
+/// Returns an empty profile if none is saved. Takes a UID because the Connect dropdown needs
+/// profiles before connecting.
 #[tauri::command]
 pub fn get_board_profile(app: AppHandle, uid: String) -> Result<VehicleProfile, String> {
     let path = profile_path_for_uid(&app, &uid)?;
@@ -86,8 +62,7 @@ pub fn set_board_profile(app: AppHandle, uid: String, profile: VehicleProfile) -
     let path = profile_path_for_uid(&app, &uid)?;
     let content = serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?;
     fs::write(&path, content).map_err(|e| e.to_string())?;
-    // Turning auto-connect on should take effect now, not stay suppressed by
-    // an earlier manual disconnect of this board this session.
+    // Should override an earlier manual disconnect.
     if profile.auto_connect {
         crate::link::unmute(&app, &uid);
     }
@@ -102,13 +77,8 @@ pub struct KnownBoard {
     pub auto_connect: bool,
 }
 
-/// Every board this app has ever stored anything for — one entry per
-/// `$APPDATA/<uid>/` directory, `unknown/` excluded since it isn't a real
-/// board's identity, just the bucket for boards too old to report a UID at
-/// all. A directory with no `fc.json` (a board that's connected and had a
-/// log downloaded but was never explicitly renamed or pinned) still gets
-/// an entry, with a default profile — it's "known" in the sense of "seen
-/// before", the same sense the Recent list already uses for raw addresses.
+/// One per `$APPDATA/<uid>/`, except `unknown/`. A folder without `fc.json` gets a default
+/// profile.
 #[tauri::command]
 pub fn list_known_boards(app: AppHandle) -> Result<Vec<KnownBoard>, String> {
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -127,26 +97,18 @@ pub fn list_known_boards(app: AppHandle) -> Result<Vec<KnownBoard>, String> {
         })
         .collect();
 
-    // Stable, deterministic order — by UID, since that's the one field
-    // every entry always has (unlike `display_name`).
     boards.sort_by(|a, b| a.uid.cmp(&b.uid));
     Ok(boards)
 }
 
-/// One-time migration for logs downloaded before per-vehicle folders
-/// existed. Anything sitting directly in the old flat `$APPDATA/logs/` has
-/// no recorded vehicle identity, so it moves into `unknown/logs/` rather
-/// than being orphaned or silently deleted. Called once from `lib.rs` at
-/// startup; a no-op on every run after the first, since the old `logs/`
-/// directory won't exist anymore once this has run once.
+/// Moves logs from the old flat `$APPDATA/logs/` into `unknown/logs/`, since their vehicle
+/// isn't recorded.
 pub fn migrate_legacy_logs(app: &AppHandle) {
     let Ok(app_data) = app.path().app_data_dir() else { return };
     migrate_legacy_logs_in(&app_data);
 }
 
-/// The actual move logic, taking a plain directory rather than an
-/// `AppHandle` so it can run against a temp directory in tests instead of
-/// the real `$APPDATA`.
+/// Takes a directory so tests can use a temp one.
 fn migrate_legacy_logs_in(app_data: &Path) {
     let old_dir = app_data.join("logs");
     if !old_dir.is_dir() {
@@ -163,9 +125,7 @@ fn migrate_legacy_logs_in(app_data: &Path) {
             let _ = fs::rename(&from, new_dir.join(entry.file_name()));
         }
     }
-    // Only removed once empty — a stray non-log file (or a rename that
-    // failed) leaves the old directory behind rather than losing it
-    // silently.
+    // Fails unless empty, so stray files or failed renames aren't lost.
     let _ = fs::remove_dir(&old_dir);
 }
 

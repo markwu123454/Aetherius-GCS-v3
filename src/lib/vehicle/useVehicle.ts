@@ -5,6 +5,7 @@ import {
     FirmwareVersionInfo,
     FixType,
     HomePosition,
+    PositionSource,
     PREARM_TEXT_PREFIX,
     PrearmReason,
     releaseTypeOf,
@@ -15,12 +16,9 @@ import {
 } from "./vehicle.ts";
 import {ConnectionStatus} from "./connection.ts";
 import {modeLabel} from "./modes.ts";
+import {fallbackLocation} from "./fallbackLocation.ts";
 
-/**
- * The payload emitted by `link.rs`. Every field is nullable because the backend
- * only fills one in once the corresponding message has actually arrived —
- * "not reported yet" and "reported as zero" are different things.
- */
+/** Emitted by `link.rs`. Null means not reported yet, as opposed to zero. */
 interface Snapshot {
     armed: boolean | null;
     customMode: number | null;
@@ -71,10 +69,10 @@ interface Snapshot {
     flightCustomVersion?: string | null;
 }
 
-/** MAVLink GPS_FIX_TYPE. 0 (no GPS) and 1 (no fix) are both "no fix" to a pilot. */
+/** MAVLink GPS_FIX_TYPE; 0 (no GPS) and 1 (no fix) are both "no fix" to a pilot. */
 const FIX_TYPES: FixType[] = ["none", "none", "2d", "3d", "dgps", "rtk-float", "rtk-fixed"];
 
-/** Nothing known yet. Rendered as stale rather than as a set of zeroes. */
+/** Rendered as stale rather than as zeroes. */
 export const NO_VEHICLE: VehicleState = {
     connected: false,
     armed: false,
@@ -103,22 +101,35 @@ export const NO_VEHICLE: VehicleState = {
     updatedAt: 0,
 };
 
-/** `null` until a fix has actually arrived — distinct from a real 0,0 fix. */
+/**
+ * Exactly 0,0 is ArduPilot's no-fix placeholder, so it becomes `fallbackLocation`, or `null`
+ * while that's being looked up.
+ */
 function positionOf(snapshot: Snapshot): VehiclePosition | null {
     if (snapshot.lat === null || snapshot.lon === null) {
         return null;
     }
+    let lat = snapshot.lat;
+    let lon = snapshot.lon;
+    let source: PositionSource = "gps";
+    if (lat === 0 && lon === 0) {
+        const fallback = fallbackLocation();
+        if (!fallback) {
+            return null;
+        }
+        ({lat, lon} = fallback.location);
+        source = fallback.source;
+    }
     return {
-        lat: snapshot.lat,
-        lon: snapshot.lon,
+        lat,
+        lon,
         alt: snapshot.relativeAlt ?? 0,
-        // GLOBAL_POSITION_INT reports UINT16_MAX for "unknown" rather than
-        // omitting the field, which the backend already resolves to null.
         heading: snapshot.heading ?? 0,
+        source,
     };
 }
 
-/** `null` until a reading has actually arrived — distinct from a real 0/0 level attitude. */
+/** `null` until reported, as opposed to a real level attitude. */
 function attitudeOf(snapshot: Snapshot): VehicleAttitude | null {
     if (snapshot.rollDeg == null || snapshot.pitchDeg == null) {
         return null;
@@ -133,7 +144,7 @@ function attitudeOf(snapshot: Snapshot): VehicleAttitude | null {
     };
 }
 
-/** `null` until ArduPilot has actually reported home — distinct from a real 0,0. */
+/** `null` until reported, as opposed to a real 0,0. */
 function homeOf(snapshot: Snapshot): HomePosition | null {
     if (snapshot.homeLat == null || snapshot.homeLon == null) {
         return null;
@@ -141,7 +152,7 @@ function homeOf(snapshot: Snapshot): HomePosition | null {
     return {lat: snapshot.homeLat, lon: snapshot.homeLon};
 }
 
-/** `null` until AUTOPILOT_VERSION has been requested and answered. */
+/** `null` until AUTOPILOT_VERSION is answered. */
 function firmwareOf(snapshot: Snapshot): FirmwareVersionInfo | null {
     if (
         snapshot.flightSwMajor == null ||
@@ -182,8 +193,7 @@ function fromSnapshot(snapshot: Snapshot): VehicleState {
         throttle: snapshot.throttle ?? null,
         vehicleKind: snapshot.vehicleKind,
         prearmPass: snapshot.prearmPass ?? null,
-        // Merged in by `useVehicle` from `prearmReasonsStore`, which is fed by
-        // the `statustext` event rather than this snapshot.
+        // Merged in from `prearmReasonsStore`.
         prearmReasons: [],
         disabledChecks: [],
         battery: {
@@ -201,10 +211,8 @@ function fromSnapshot(snapshot: Snapshot): VehicleState {
             rssi: snapshot.radioRssi ?? 0,
             lossPercent: snapshot.commDropPercent ?? 0,
         },
-        // `ekfOk` defaults to `true` (rather than `false`, like every other
-        // "not reported yet" field here) because its only effect is raising
-        // `alertLevel` to `warn` — defaulting to "unhealthy" would falsely
-        // flag every vehicle until EKF_STATUS_REPORT support lands.
+        // Defaults to `true`, or every vehicle would show a warning until EKF_STATUS_REPORT
+        // arrives.
         ekf: {ok: snapshot.ekfOk ?? true, vibe: snapshot.vibe ?? 0},
         wind: snapshot.windDir != null && snapshot.windSpeed != null
             ? {dir: snapshot.windDir, speed: snapshot.windSpeed}
@@ -217,54 +225,68 @@ function fromSnapshot(snapshot: Snapshot): VehicleState {
             ? {boardVoltage: snapshot.boardVoltage, servoVoltage: snapshot.servoVoltage ?? 0}
             : null,
         firmware: firmwareOf(snapshot),
-        // The backend reports heartbeat age, so the wall-clock time it arrived
-        // is derived here and the staleness rules keep working unchanged.
+        // The backend reports heartbeat age, not arrival time.
         updatedAt: sinceHeartbeat === null ? 0 : Date.now() - sinceHeartbeat,
     };
 }
 
 const vehicleStore = createStore<VehicleState>(NO_VEHICLE);
 
-/** Emitted per STATUSTEXT line — the same event `useConsoleEvents` logs from. */
 interface StatusTextEvent {
     severity: number;
     text: string;
 }
 
-/** Emitted per COMMAND_ACK — only `command` is needed here. */
 interface CommandAckEvent {
     command: string;
 }
 
 /**
- * ArduPilot's `PreArm: ...` lines, kept separately from `vehicleStore` because
- * they arrive on a different event (`statustext`, not `vehicle`).
- *
- * ArduPilot never sends these incrementally — every time the checks re-run it
- * re-sends the *entire* current set of failing reasons as one burst, back to
- * back, then goes quiet until the next cycle. Reconciliation is keyed off the
- * backend's own re-trigger, not a debounce guess: every `PreArm:` line is
- * buffered, and the buffer replaces the store's contents wholesale exactly
- * when the next `MAV_CMD_RUN_PREARM_CHECKS` ack arrives — which reliably
- * marks "the previous cycle's burst is complete, a new one is starting." A
- * reason missing from that reconciliation is dropped immediately rather than
- * held over a grace cycle — a prior version tried that to hedge against a
- * single dropped STATUSTEXT, but a resolved check sitting in the list for one
- * extra cycle read as more confusing than the rare flicker this protects
- * against.
+ * ArduPilot sends the full set of failing reasons as a burst on every recheck. Lines are
+ * buffered and replace the list when the next `MAV_CMD_RUN_PREARM_CHECKS` ack marks the
+ * previous burst complete.
  */
 const prearmReasonsStore = createStore<PrearmReason[]>([]);
 
-/** Time of the most recent reconciliation (an ack) or pass-confirmation —
- * "how fresh is this list," shown in the panel instead of a per-reason age
- * now that every reason in a cycle arrives at the same moment anyway. */
+/** Time of the last reconciliation or passing check. */
 const lastPrearmUpdateStore = createStore<number | null>(null);
 
-let pendingReasonTexts: string[] = [];
+/** This cycle's `PreArm:` lines and when each arrived. */
+let pendingReasons: {text: string; at: number}[] = [];
 
+/** Blanks out numbers, so "Yaw inconsistent 46 deg" stays the same reason as its value moves. */
+function reasonShape(text: string): string {
+    return text.replace(/\d+(\.\d+)?/g, "#");
+}
+
+/**
+ * Each reason keeps the `since` of the one it continues. Exact matches go first, so "Compass 1
+ * not calibrated" can't pair with "Compass 2 not calibrated".
+ */
 function reconcilePendingReasons(): void {
-    prearmReasonsStore.set([...new Set(pendingReasonTexts)].map((text) => ({text})));
-    pendingReasonTexts = [];
+    const unclaimed = new Set(prearmReasonsStore.getSnapshot());
+    const claim = (matches: (reason: PrearmReason) => boolean): PrearmReason | undefined => {
+        for (const reason of unclaimed) {
+            if (matches(reason)) {
+                unclaimed.delete(reason);
+                return reason;
+            }
+        }
+        return undefined;
+    };
+
+    const arrived = new Map<string, number>();
+    for (const {text, at} of pendingReasons) {
+        if (!arrived.has(text)) arrived.set(text, at);
+    }
+    const exact = new Map([...arrived.keys()].map((text) => [text, claim((reason) => reason.text === text)]));
+    const next = [...arrived].map(([text, at]): PrearmReason => {
+        const continued = exact.get(text) ?? claim((reason) => reasonShape(reason.text) === reasonShape(text));
+        return {text, since: continued?.since ?? at};
+    });
+
+    prearmReasonsStore.set(next);
+    pendingReasons = [];
 }
 
 listen<StatusTextEvent>("statustext", (message) => {
@@ -272,9 +294,9 @@ listen<StatusTextEvent>("statustext", (message) => {
     if (!text.startsWith(PREARM_TEXT_PREFIX)) {
         return;
     }
-    pendingReasonTexts.push(text.slice(PREARM_TEXT_PREFIX.length));
+    pendingReasons.push({text: text.slice(PREARM_TEXT_PREFIX.length), at: Date.now()});
 }).catch(() => {
-    // No Tauri backend — the store just never updates.
+    // No Tauri backend.
 });
 
 listen<CommandAckEvent>("command-ack", (message) => {
@@ -284,25 +306,18 @@ listen<CommandAckEvent>("command-ack", (message) => {
     reconcilePendingReasons();
     lastPrearmUpdateStore.set(Date.now());
 }).catch(() => {
-    // No Tauri backend — the store just never updates.
+    // No Tauri backend.
 });
 
-/** Wall-clock time of the false→true `armed` edge, `null` while disarmed.
- * This is time-since-armed, not time-airborne — a vehicle can sit armed on
- * the ground for pre-flight checks, and some setups don't auto-disarm on
- * landing, so it's an upper bound on flight time rather than the thing
- * itself. A true airborne timer would need ArduPilot's `EXTENDED_SYS_STATE`
- * `landed_state`, which nothing here reads yet. */
+/**
+ * When `armed` last went true, `null` while disarmed. An upper bound on flight time; actual
+ * airborne time would need `EXTENDED_SYS_STATE.landed_state`.
+ */
 const armedSinceStore = createStore<number | null>(null);
 let wasArmed = false;
 
-// Subscribed once, at module load, rather than per component: the readout is
-// only meaningful if it keeps updating whether or not any panel showing it is
-// currently mounted (a hidden tab, a closed panel, a background window), same
-// reasoning as `consoleStore`. Only telemetry is handled here. Link lifecycle
-// arrives on `link-status` and is the connection's concern, not the vehicle's
-// — and the last readings are deliberately kept after a link drops so they
-// can be shown struck through rather than blanked.
+// Module-level, so it updates with no panel mounted. Link state is handled elsewhere; the last
+// readings are kept after a drop so they can be shown struck through.
 listen<Snapshot>("vehicle", (message) => {
     const state = fromSnapshot(message.payload);
     if (state.armed && !wasArmed) {
@@ -313,24 +328,20 @@ listen<Snapshot>("vehicle", (message) => {
     wasArmed = state.armed;
     vehicleStore.set(state);
 
-    // Once checks pass, ArduPilot stops sending `PreArm:` lines entirely — no
-    // ack-triggered reconciliation will ever clear the list on its own, so
-    // this is the fallback that does. It's also a fresher, more immediate
-    // signal than waiting for the next ack, so it updates the timestamp too.
+    // ArduPilot stops sending `PreArm:` lines once checks pass, so nothing else would clear the
+    // list.
     if (state.prearmPass) {
-        pendingReasonTexts = [];
+        pendingReasons = [];
         if (prearmReasonsStore.getSnapshot().length > 0) {
             prearmReasonsStore.set([]);
             lastPrearmUpdateStore.set(Date.now());
         }
     }
 }).catch(() => {
-    // No Tauri backend (a plain browser tab) — the store just never updates.
+    // No Tauri backend.
 });
 
-// Reset all vehicle state when the link leaves the connected/connecting/losing
-// cluster — the same condition useLiveParams uses to clear its param cache.
-// Telemetry from a previous vehicle must not linger as if it were current.
+// Same condition `useLiveParams` clears on, so nothing carries over to the next vehicle.
 listen<ConnectionStatus>("link-status", (event) => {
     const status = event.payload;
     if (status !== "connected" && status !== "connecting" && status !== "losing") {
@@ -339,7 +350,7 @@ listen<ConnectionStatus>("link-status", (event) => {
         lastPrearmUpdateStore.set(null);
         armedSinceStore.set(null);
         wasArmed = false;
-        pendingReasonTexts = [];
+        pendingReasons = [];
     }
 }).catch(() => {});
 
@@ -349,21 +360,17 @@ export function useVehicle(): VehicleState {
     return prearmReasons === state.prearmReasons ? state : {...state, prearmReasons};
 }
 
-/** `null` while disarmed. Pair with `useSecondsSince` to render an elapsed
- * duration — this only holds the edge timestamp, not a live count. */
+/** Pair with `useSecondsSince` for a duration. */
 export function useArmedSince(): number | null {
     return useSyncExternalStore(armedSinceStore.subscribe, armedSinceStore.getSnapshot);
 }
 
-/** `null` until the first prearm recheck cycle has been heard from. Pair with
- * `useSecondsSince` to render "Xs ago". */
+/** `null` until the first recheck cycle. */
 export function usePrearmLastUpdate(): number | null {
     return useSyncExternalStore(lastPrearmUpdateStore.subscribe, lastPrearmUpdateStore.getSnapshot);
 }
 
-/** For stores that need the current vehicle state without subscribing to it
- * as a React value themselves — e.g. a sampler reading the latest snapshot on
- * its own timer. */
+/** For reading outside React, e.g. from a timer. */
 export function getVehicleSnapshot(): VehicleState {
     return vehicleStore.getSnapshot();
 }

@@ -3,16 +3,15 @@ import type {Feature, FeatureCollection, Polygon, MultiPolygon, Position} from "
 /** `["a", centreLon, centreLat, radiusMetres, startBearing, sweep]` */
 export type ArcPrimitive = ["a", number, number, number, number, number];
 
-/** `["l", lon, lat]` — a straight run to a single point. */
+/** `["l", lon, lat]`: a straight run to a single point. */
 export type LinePrimitive = ["l", number, number];
 
-/** `["p", lon, lat, lon, lat, …]` — points kept verbatim, flattened. Used for
- * boundaries with no recoverable arc structure (offshore Class E6, mostly). */
+/** `["p", lon, lat, lon, lat, …]`: boundaries with no arc structure. */
 export type PointsPrimitive = ["p", ...number[]];
 
 export type AirspacePrimitive = ArcPrimitive | LinePrimitive | PointsPrimitive;
 
-/** A ring: where it starts, then primitives that each continue from the cursor. */
+/** A start position, then primitives that each continue from the cursor. */
 export interface EncodedRing {
     s: Position;
     d: AirspacePrimitive[];
@@ -22,7 +21,7 @@ export interface EncodedFeature {
     p: Record<string, string | number | null>;
     /** 1 when the geometry is a MultiPolygon. */
     m: 0 | 1;
-    /** Polygons, each an array of rings — outer first, then holes. */
+    /** Polygons, each an array of rings: outer first, then holes. */
     g: EncodedRing[][];
 }
 

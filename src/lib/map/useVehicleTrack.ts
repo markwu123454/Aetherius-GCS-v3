@@ -54,15 +54,8 @@ function buildTrack(points: TrackPoint[]): VehicleTrack {
 }
 
 /**
- * Accumulates the vehicle's GPS track for the current connection at 1 Hz,
- * split into disarmed (gray) and armed (blue) segments.
- *
- * The track resets on disconnect — the vehicle's own logs are the right place
- * to review historical flight paths; this is only for the current session.
- *
- * Points where lat and lon are both exactly 0 are dropped. This is not a
- * robust GPS-fix check (the Gulf of Guinea is real), but it is the simplest
- * way to avoid plotting the default no-fix position.
+ * This connection's track at 1 Hz, split into disarmed and armed segments. Skips stand-in
+ * positions, so no line is drawn from them to the first real fix.
  */
 export function useVehicleTrack(): VehicleTrack {
     const vehicle = useVehicle();
@@ -75,7 +68,6 @@ export function useVehicleTrack(): VehicleTrack {
 
     const [points, setPoints] = useState<TrackPoint[]>([]);
 
-    // Entire GCS state resets on disconnect, track included.
     const idle = isLinkIdle(connection.status);
     useEffect(() => {
         if (idle) setPoints([]);
@@ -85,7 +77,7 @@ export function useVehicleTrack(): VehicleTrack {
         const id = setInterval(() => {
             const pos = positionRef.current;
             if (!pos) return;
-            if (pos.lat === 0 && pos.lon === 0) return;
+            if (pos.source !== "gps") return;
 
             setPoints(prev => {
                 const next = [...prev, {lon: pos.lon, lat: pos.lat, armed: armedRef.current}];

@@ -1,5 +1,4 @@
-//! Human-readable output for each command's reply `data`. `--json` skips
-//! all of this and prints the data as it came.
+//! Human-readable output for each command's reply `data`; `--json` skips all of this.
 
 use serde_json::Value;
 
@@ -13,8 +12,7 @@ fn s(v: &Value) -> String {
     }
 }
 
-/// A number as JSON gave it for integers and parameter values (already the
-/// shortest exact form), otherwise trimmed to three decimals.
+/// Integers as is, otherwise trimmed to three decimals.
 pub fn num(v: &Value) -> String {
     match v {
         Value::Number(n) if n.is_i64() || n.is_u64() => n.to_string(),
@@ -39,7 +37,7 @@ pub fn fixed(f: f64, decimals: usize) -> String {
     }
 }
 
-/// Parameter values: shortest exact form, the way JSON carried them.
+/// Shortest exact form, the way JSON carried them.
 fn pval(v: &Value) -> String {
     match v {
         Value::Number(n) => n.to_string(),
@@ -69,7 +67,7 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// Log seconds as `m:ss.s`.
+/// `m:ss.s`
 fn log_time(secs: f64) -> String {
     if !secs.is_finite() {
         return "—".to_string();
@@ -78,7 +76,7 @@ fn log_time(secs: f64) -> String {
     format!("{}:{:04.1}", minutes as i64, secs - minutes * 60.0)
 }
 
-/// Log seconds as `m:ss`.
+/// `m:ss`
 fn log_time_short(secs: f64) -> String {
     let total = secs.max(0.0).round() as i64;
     format!("{}:{:02}", total / 60, total % 60)
@@ -100,8 +98,7 @@ fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v.get(key).and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[])
 }
 
-/// Left-aligned columns separated by three spaces; columns listed in
-/// `right` are right-aligned (numbers).
+/// `right` lists the right-aligned columns.
 fn table(headers: Option<&[&str]>, rows: &[Vec<String>], right: &[usize]) -> String {
     let columns = headers.map(|h| h.len()).unwrap_or_else(|| rows.first().map(|r| r.len()).unwrap_or(0));
     let mut widths = vec![0usize; columns];
@@ -191,8 +188,6 @@ fn restart_lines(data: &Value) -> String {
     out
 }
 
-/// ` · N not on vehicle (A, B)` for the names a `params get/describe` didn't
-/// find, or nothing.
 fn not_on_vehicle(data: &Value) -> String {
     let missing = arr(data, "missing");
     if missing.is_empty() {
@@ -325,8 +320,7 @@ fn fft(data: &Value) -> String {
     out
 }
 
-/// Human output for a finished command. `None` for commands whose output
-/// the caller prints itself.
+/// `None` for commands whose output the caller prints itself.
 pub fn human(command: &str, data: &Value) -> String {
     match command {
         "status" => {
@@ -665,7 +659,6 @@ pub fn console_line(m: &Value) -> String {
     format!("{}  {:<9} {}\n", st(m, "time"), st(m, "severity"), st(m, "text"))
 }
 
-/// One streamed item.
 pub fn item(command: &str, data: &Value) -> String {
     match command {
         "console" => console_line(data),
@@ -683,7 +676,6 @@ pub fn item(command: &str, data: &Value) -> String {
     }
 }
 
-/// A progress event's line for stderr.
 pub fn progress(data: &Value) -> Option<String> {
     data.get("text").and_then(Value::as_str).map(str::to_string)
 }

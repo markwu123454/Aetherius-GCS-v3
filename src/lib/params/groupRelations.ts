@@ -1,66 +1,37 @@
 import {groupLabel, ParamGroup} from "./paramSheet.ts";
 
-/**
- * This file holds the generic tree-building logic only. The actual relation
- * data lives in sibling `groupRelations.<Variant>.ts` files (`.shared.ts`,
- * `.ArduCopter.ts`, `.ArduPlane.ts`) — a dotted-suffix split rather than a
- * feature subfolder because the data is genuinely one concern (which param
- * groups nest under which) fanned out by vehicle firmware, not separate
- * features; keeping them side-by-side as `groupRelations.*` makes the
- * shared/per-vehicle relationship obvious from the file list alone.
- */
+/** Tree-building only; the relations are in `groupRelations.{shared,ArduCopter,ArduPlane}.ts`. */
 
-/** A relation's leaf is just a real group key; anything else is another
- * relation nesting deeper. Recursive by construction — a `sequential`
- * member can itself branch into a `parentChild`, and vice versa. */
+/** A group key, or a nested relation. */
 export type GroupNode = string | GroupRelation;
 
 export type GroupRelation =
-    /** Repeated instances of the same thing — channels, sensors, ports.
-     * Ordered however `members` lists them (numerically, as authored),
-     * never re-sorted lexicographically. */
+    /** Repeated instances (channels, sensors, ports), kept in authored order. */
     | {type: "sequential"; label: string; members: GroupNode[]}
-    /** `parent` is a real, selectable group that the rest are sub-tables
-     * of — e.g. `INS4_` is its own group and `INS4_TCAL_` documents its
-     * temperature calibration, not a sibling IMU instance. */
+    /** `parent` is a real group and the rest are its sub-tables, e.g. `INS4_` and `INS4_TCAL_`. */
     | {type: "parentChild"; label: string; parent: string; children: GroupNode[]};
 
 export interface GroupTreeNode {
-    /** Stable across rebuilds (same vehicle or not) — built from real keys
-     * and authored labels, not array position, so expand state survives a
-     * firmware switch or a relation-file edit that only adds entries. */
+    /** Built from keys and labels, not position, so expand state survives a firmware switch. */
     id: string;
-    /** The group to select when this row is clicked, or `null` for a
-     * relation node that only exists to hold children. */
+    /** The group this row selects, or `null` if it only holds children. */
     key: string | null;
     label: string;
     count: number;
-    /** The portion of `count` that belongs to `key` itself, not its
-     * children — 0 for a purely virtual (`key: null`) label. Lets the UI
-     * tell "a container that happens to also be a real group" apart from
-     * "just a label", which looking the same but behaving differently was
-     * confusing. */
+    /** The part of `count` in `key` itself; 0 for a pure label. */
     ownCount: number;
     depth: number;
     children: GroupTreeNode[];
-    /** True once this row is past `maxDepth` — rendered as a plain leaf
-     * with no expand/collapse control, even if it has children of its own
-     * (those get flattened into the same list rather than nested further). */
+    /** Past `maxDepth`: shown as a leaf, with its children in the same flat list. */
     flattened: boolean;
 }
 
-/** OSD's 4-deep real case (OSD → Screens → OSD5_ → its own PARAM1-9) is
- * exactly what this exists to cap — past this, everything still shows, just
- * flattened into one list instead of another collapsible level. */
+/** Caps cases like OSD, which is really 4 deep. */
 export const DEFAULT_MAX_EXPANDABLE_DEPTH = 2;
 
 function flattenToLeaves(nodes: GroupTreeNode[], depth: number): GroupTreeNode[] {
-    // A virtual (key: null) node contributes nothing on its own once
-    // flattening kicks in — only its descendants surface, in order. Depth
-    // is rewritten to one flat level rather than kept from wherever the
-    // node originally sat — otherwise something 4 levels deep in the data
-    // (OSD5_'s own PARAM1-9) would render indented as if it still were,
-    // instead of flush with everything else past the cap.
+    // Virtual nodes disappear when flattened. Depth is rewritten so descendants aren't
+    // indented.
     return nodes.flatMap((node) =>
         node.key === null
             ? flattenToLeaves(node.children, depth)
@@ -132,12 +103,7 @@ function convert(
     };
 }
 
-/**
- * Folds a hand-maintained relation registry against whatever groups a
- * loaded sheet actually has. Every group the registry doesn't mention stays
- * exactly as before — a flat, alphabetically-sortable top-level entry —
- * so adding one new relation never has to touch the other ~380.
- */
+/** Groups the relations don't mention stay flat at the top level. */
 export function buildGroupTree(
     groups: ParamGroup[],
     relations: GroupRelation[],
@@ -165,22 +131,11 @@ export function buildGroupTree(
             }),
         );
 
-    // Sorted only at the top: a collapsed sidebar should still read
-    // alphabetically. Nested `sequential`/`parentChild` children keep
-    // whatever order they were authored in — numeric, not lexicographic,
-    // which is the entire reason `sequential` exists.
+    // Only the top level is alphabetical; nested children keep their authored order.
     return [...relationNodes, ...rest].sort((a, b) => a.label.localeCompare(b.label));
 }
 
-/**
- * Ids of every ancestor that must be expanded to reveal `key` — root first,
- * `key`'s own parent last — or `null` if `key` isn't anywhere in the tree.
- * A group nested inside a family a browsing user hasn't expanded is easy to
- * lose; calling this whenever the selection changes and expanding the
- * result means finding a group (by the group filter, or any other route)
- * always reveals where it actually lives instead of leaving the sidebar
- * looking like nothing happened.
- */
+/** Root first, or `null` if `key` isn't in the tree. Expanding these reveals the selection. */
 export function findAncestorIds(nodes: GroupTreeNode[], key: string): string[] | null {
     for (const node of nodes) {
         if (node.key === key) {

@@ -13,21 +13,18 @@ export type UpdateStatus =
 
 export interface UpdateCheck {
     status: UpdateStatus;
-    /** Set once a check has run at least once, whether or not one was found. */
+    /** Set once a check has run, whether or not an update was found. */
     currentVersion: string | null;
-    /** Only set while `status` is `"available"`, `"downloading"`, or `"ready"`. */
+    /** Only set while `status` is `"available"`, `"downloading"` or `"ready"`. */
     latestVersion: string | null;
-    /** Release notes for the pending update, if the release provided any. */
     releaseNotes: string | null;
-    /** Bytes downloaded so far, only meaningful while `status` is `"downloading"`. */
+    /** Only meaningful while `"downloading"`. */
     downloadedBytes: number;
-    /** Total bytes for the update package, if the server reported a length. */
+    /** `null` if the server didn't report a length. */
     totalBytes: number | null;
     error: string | null;
-    /** Looks for a new release. Resolves once `status` reflects the result. */
     checkNow: () => Promise<void>;
-    /** Downloads and installs the pending update, then relaunches the app.
-     * Only meaningful once `status` is `"available"`. */
+    /** Only once `status` is `"available"`. */
     installAndRelaunch: () => Promise<void>;
 }
 
@@ -39,10 +36,8 @@ function message(error: unknown): string {
 }
 
 /**
- * Wraps `@tauri-apps/plugin-updater`, which itself talks to the GitHub
- * releases endpoint configured in `tauri.conf.json`. Holds the `Update`
- * resource between `checkNow` and `installAndRelaunch` — the plugin's
- * `download`/`install` methods live on that object, not as free functions.
+ * Holds the `Update` between check and install, since the plugin's methods live on that object.
+ * The endpoint is in `tauri.conf.json`.
  */
 export function useUpdateCheck(): UpdateCheck {
     const [status, setStatus] = useState<UpdateStatus>("idle");
@@ -54,9 +49,7 @@ export function useUpdateCheck(): UpdateCheck {
     const [error, setError] = useState<string | null>(null);
     const updateRef = useRef<Update | null>(null);
 
-    // The `Update` resource is backed by a handle on the Rust side — release
-    // it if the component goes away with a checked-but-unapplied update still
-    // held, rather than leaking it for the life of the app.
+    // `Update` holds a Rust-side handle; release it on unmount.
     useEffect(() => {
         return () => {
             void updateRef.current?.close();

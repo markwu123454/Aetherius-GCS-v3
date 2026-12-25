@@ -1,8 +1,4 @@
-//! Shared between the `aetherius-cli` binary and the Aetherius GCS app:
-//! the wire protocol, and the one definition of every command — what it's
-//! called, what it takes, which permission category it falls under and what
-//! its reply looks like. The CLI parses arguments and prints help from these
-//! definitions; the app's control server checks permissions against them.
+//! Shared by the `aetherius-cli` binary and the app: the wire protocol and the command catalog.
 
 pub mod catalog;
 pub mod parse;

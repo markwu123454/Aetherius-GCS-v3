@@ -4,8 +4,7 @@ import type {CliRecord} from "@/lib/cli/cli.ts";
 import {countChanges, diffLines, hunks} from "./diff.ts";
 import LineChart from "./LineChart.tsx";
 
-/* The reply layouts the CLI panel draws in an expanded row — one per shape
- * of `data`, shared by every command that replies with that shape. */
+/* One layout per shape of `data`, shared by the commands that reply with it. */
 
 type Json = Record<string, unknown>;
 
@@ -36,8 +35,6 @@ function logTime(secs: number, decimals = 1): string {
 }
 
 const thousands = (n: number) => (Number.isFinite(n) ? n.toLocaleString("en-US") : "—");
-
-/* ---------- building blocks ---------- */
 
 export function Mono({children, className = ""}: {children: ReactNode; className?: string}) {
     return <span className={`font-mono ${className}`}>{children}</span>;
@@ -133,8 +130,6 @@ function CodeBlock({lines, label}: {lines: {sign?: " " | "-" | "+"; no?: number 
     );
 }
 
-/** A file's change as a diff with three lines of context, or the whole
- * file when it's new. */
 function FileDiff({oldText, newText, label}: {oldText: string | null; newText: string; label: string}) {
     if (oldText === null) {
         const lines = newText.split(/\r?\n/);
@@ -160,8 +155,6 @@ function diffStat(oldText: string | null, newText: string): string {
     return `+${added} −${removed}`;
 }
 
-/* ---------- approvals ---------- */
-
 export function ApprovalView({record}: {record: CliRecord}) {
     const approval = obj(record.approval);
     switch (approval.kind) {
@@ -186,7 +179,7 @@ export function ApprovalView({record}: {record: CliRecord}) {
         case "watch":
             return <KeyValue rows={[["Watching", `${str(approval.folder)} → ${str(approval.target)}`]]}/>;
         default:
-            // A plain command: the row already shows the command line.
+            // The row already shows the command line.
             return null;
     }
 }
@@ -252,8 +245,6 @@ function ScriptFiles({files}: {files: Json[]}) {
     );
 }
 
-/* ---------- finished replies ---------- */
-
 function StatusReply({data}: {data: Json}) {
     const link = obj(data.link);
     const p = obj(data.permissions);
@@ -275,7 +266,6 @@ function StatusReply({data}: {data: Json}) {
     );
 }
 
-/** Names a `params get/describe` asked for that the vehicle doesn't have. */
 function NotOnVehicle({data}: {data: Json}) {
     const missing = arr(data.missing);
     return missing.length > 0 ? <KeyValue rows={[["Not on vehicle", missing.map(str).join(", ")]]}/> : null;
@@ -554,7 +544,6 @@ function StatsReply({data}: {data: Json}) {
     );
 }
 
-/** The finished reply for `command`, in the layout its data calls for. */
 export function ReplyView({record, data}: {record: CliRecord; data: unknown}) {
     const d = obj(data);
     const view = obj(record.view);
@@ -732,7 +721,6 @@ export function ReplyView({record, data}: {record: CliRecord; data: unknown}) {
     }
 }
 
-/** Something to draw for `data`, unless it's empty. */
 export function hasData(data: unknown): boolean {
     return data !== null && data !== undefined && !(typeof data === "object" && Object.keys(data as object).length === 0);
 }

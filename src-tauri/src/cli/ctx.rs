@@ -1,5 +1,5 @@
-//! One request in flight: its arguments, the connection back to the CLI,
-//! and the permission check every handler goes through before it acts.
+//! One request in flight: its arguments, the connection back to the CLI, and the permission
+//! check every handler must pass before acting.
 
 use std::{
     io::Write,
@@ -51,8 +51,6 @@ impl CliError {
     }
 }
 
-/// Maps an error string from the existing vehicle code to a CLI error:
-/// "no vehicle" is its own code, everything else is the vehicle's refusal.
 pub fn vehicle_error(message: String) -> CliError {
     if message.contains("no vehicle") || message == "not connected" {
         CliError::new("no_vehicle", "no vehicle connected")
@@ -134,13 +132,12 @@ impl Ctx {
         self.send(&Event::Item { data });
     }
 
-    /// Sets what the panel shows for this request outside of approval, e.g.
-    /// a watch session's folder.
+    /// What the panel shows outside of approval, e.g. a watch session's folder.
     pub fn set_detail(&self, detail: Value) {
         self.state().registry.update(&self.app, &self.id, |r| r.approval = Some(detail));
     }
 
-    /// Sets something only the panel draws.
+    /// Drawn by the panel only; not sent to the CLI.
     pub fn set_view(&self, view: Value) {
         self.state().registry.update(&self.app, &self.id, |r| r.view = Some(view));
     }
@@ -186,8 +183,7 @@ impl Ctx {
         }
     }
 
-    /// The setting that decides `category` right now, and why it blocks if
-    /// it does.
+    /// The setting deciding `category` right now, and why it blocks if it does.
     fn policy(&self, category: Category, while_armed: bool, force_ask: bool) -> (Policy, Option<CliError>) {
         let settings = self.state().settings();
         let p = &settings.permissions;
@@ -217,19 +213,16 @@ impl Ctx {
         (effective, blocked)
     }
 
-    /// The command's own category, with `approval` shown if it asks.
     pub async fn authorize(&self, approval: Value) -> CliResult<()> {
         self.authorize_as(self.def.category, self.def.while_armed, false, approval).await
     }
 
-    /// Checks the permission settings and, if they say Ask, waits for the
-    /// operator. Rechecked while waiting (the vehicle may arm) and again
-    /// on approval, before anything is sent.
+    /// Rechecked while waiting (the vehicle may arm) and again on approval, before anything is
+    /// sent.
     pub async fn authorize_as(&self, category: Category, while_armed: bool, force_ask: bool, approval: Value) -> CliResult<()> {
         let started = Instant::now();
         let expired = |started: Instant| self.timeout.is_some_and(|t| started.elapsed() >= t);
 
-        // Held while paused, before anything is decided.
         let mut held = false;
         while self.state().paused() {
             if !held {
@@ -315,7 +308,6 @@ impl Ctx {
             .unwrap_or_default()
     }
 
-    /// A path from the command line, resolved against the caller's folder.
     pub fn path(&self, raw: &str) -> PathBuf {
         let p = PathBuf::from(raw);
         if p.is_absolute() {
@@ -333,7 +325,6 @@ impl Ctx {
         requests::iso_local(ms, self.utc_offset)
     }
 
-    /// Records the outcome, sends the final reply and writes history.
     pub fn finish(&self, outcome: CliResult) {
         let state = match &outcome {
             Ok(_) => RequestState::Done,
@@ -354,8 +345,8 @@ impl Ctx {
                 Some(ErrorBody { code: e.code.to_string(), message: e.message, reason: e.reason }),
             ),
         };
-        // `requests show/wait` forward another request's reply under that
-        // request's own command, so the CLI prints it the same way.
+        // `requests show/wait` forward another request's reply under its own command, so it
+        // prints the same way.
         let (command, data) = match data.get("__command").and_then(Value::as_str).map(String::from) {
             Some(original) => (original, data.get("__data").cloned().unwrap_or(Value::Null)),
             None => (self.def.name.to_string(), data),

@@ -15,7 +15,7 @@ const FILE_FILTERS = [{name: "Geofence file", extensions: ["json"]}];
 interface FenceFile {
     version: 1;
     polygons: {vertices: {lat: number; lon: number}[]}[];
-    // Optional so files exported before circles existed still import cleanly.
+    // Optional so files exported before circles existed still import.
     circles?: {center: {lat: number; lon: number}; radiusM: number}[];
 }
 
@@ -48,8 +48,6 @@ async function importFence(): Promise<FenceFileContents | null> {
 function message(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
 }
-
-// ── Self-intersection check ────────────────────────────────────────────────
 
 function cross(
     o: {lat: number; lon: number},
@@ -90,8 +88,6 @@ function isSelfIntersecting(vertices: FenceVertex[]): boolean {
     }
     return false;
 }
-
-// ── Param row components ───────────────────────────────────────────────────
 
 interface SelectRowProps {
     label: string;
@@ -240,8 +236,6 @@ function SectionHeader({title}: {title: string}) {
     return <div className="border-b border-border-subtle px-2 py-1 text-micro uppercase text-text-helper">{title}</div>;
 }
 
-// ── Fence type options ─────────────────────────────────────────────────────
-
 const FENCE_ENABLE_OPTIONS = [
     {value: 0, label: "Disabled"},
     {value: 1, label: "Altitude"},
@@ -268,8 +262,6 @@ const FENCE_ACTION_PLANE = [
     {value: 2, label: "GUIDED"},
 ];
 
-// ── Page ──────────────────────────────────────────────────────────────────
-
 export default function GeofencePage() {
     const fence = useFence();
     const live = useLiveParams();
@@ -279,7 +271,6 @@ export default function GeofencePage() {
 
     const [fileError, setFileError] = useState<string | null>(null);
 
-    // Compute self-intersecting polygon IDs.
     const selfIntersectingIds = useMemo<Set<number>>(() => {
         const ids = new Set<number>();
         for (const p of fence.polygons) {
@@ -328,9 +319,7 @@ export default function GeofencePage() {
                 }
             }
             for (const c of imported.circles) {
-                // Replay the same two-click placement a user would do by
-                // hand: first the center, then a point exactly `radiusM`
-                // away, so it goes through the same validated path.
+                // Replays the two-click placement, so imports go through the same path.
                 fence.addCircle();
                 fence.placeCircle(c.center.lat, c.center.lon);
                 const edge = destinationPoint(c.center, 0, c.radiusM);
@@ -348,7 +337,6 @@ export default function GeofencePage() {
             </div>
             <div className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-border-subtle bg-layer-01">
 
-                {/* Toolbar */}
                 <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5">
                     <button
                         type="button"
@@ -378,7 +366,6 @@ export default function GeofencePage() {
                     </button>
                 </div>
 
-                {/* Errors */}
                 {(fileError || fence.uploadError || fence.downloadError) && (
                     <div className="shrink-0 border-b border-border-subtle bg-layer-02 px-3 py-1.5 text-label">
                         {fileError && <div className="text-state-danger">{fileError}</div>}
@@ -387,7 +374,6 @@ export default function GeofencePage() {
                     </div>
                 )}
 
-                {/* General */}
                 <SectionHeader title="General"/>
                 <SelectRow
                     label="Active fence type"
@@ -404,7 +390,6 @@ export default function GeofencePage() {
                     onSet={live.setParam}
                 />
 
-                {/* Altitude */}
                 <SectionHeader title="Altitude fence"/>
                 <NumberRow
                     label="Max altitude"
@@ -430,7 +415,6 @@ export default function GeofencePage() {
                     onSet={live.setParam}
                 />
 
-                {/* Circle */}
                 <SectionHeader title="Circle fence"/>
                 <NumberRow
                     label="Radius"
@@ -456,7 +440,6 @@ export default function GeofencePage() {
                     onSet={live.setParam}
                 />
 
-                {/* Polygon fences */}
                 <SectionHeader title="Polygon fences"/>
 
                 <div className="border-b border-border-subtle px-2 py-1.5 text-micro text-text-helper">
@@ -464,7 +447,6 @@ export default function GeofencePage() {
                     Drag vertices to move them. Click a vertex to remove it.
                 </div>
 
-                {/* Polygon list */}
                 {fence.polygons.length === 0 ? (
                     <div className="border-b border-border-subtle px-2 py-2 text-micro text-text-disabled">
                         No polygons yet
@@ -525,8 +507,7 @@ export default function GeofencePage() {
                     Add Polygon
                 </button>
 
-                {/* Circle fences (independent inclusion circles — not the single
-                    home-centered Radius fence configured above) */}
+                {/* Independent inclusion circles, not the home-centered Radius fence above */}
                 <SectionHeader title="Circle fences"/>
 
                 <div className="border-b border-border-subtle px-2 py-1.5 text-micro text-text-helper">
@@ -591,10 +572,8 @@ export default function GeofencePage() {
                     Add Circle
                 </button>
 
-                {/* Spacer */}
                 <div className="min-h-0 flex-1"/>
 
-                {/* Upload / Clear */}
                 <div className="flex shrink-0 flex-col gap-2 border-t border-border-subtle p-3">
                     <button
                         type="button"

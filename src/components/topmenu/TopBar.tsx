@@ -21,9 +21,7 @@ interface TopBarProps {
     vehicle: VehicleState;
     settings: SettingsApi;
     openIds: Set<string>;
-    /** `null` for the workspace; otherwise the full-screen page currently
-     * open, so its back control and title can live in this one strip
-     * instead of a second bar underneath it. */
+    /** The open full-screen page, or `null` for the workspace. */
     page: PageId | null;
     mission: MissionApi;
     onResetWorkspace: () => void;
@@ -32,36 +30,24 @@ interface TopBarProps {
 export default function TopBar({vehicle, settings, openIds, page, mission, onResetWorkspace}: TopBarProps) {
     const now = useNow();
 
-    // The backend owns the link state machine; this only reflects it.
     const connection = useConnection();
-    // Reachable the same way from a panel's own content or a page's own
-    // content — this is just the top bar's turn to use it.
     const navigation = useNavigation();
-    // Only needed here for "Choose Folder…"; the pages themselves read the
-    // same store directly.
     const sdCard = useSdCard();
 
-    // Null until a packet has actually arrived. Deriving an age from a zero
-    // timestamp would measure against the epoch, not against a packet.
+    // Null until a packet arrives; an age from a zero timestamp would be nonsense.
     const packetAge = vehicle.updatedAt === 0 ? null : now - vehicle.updatedAt;
     const [menuExpanded, setMenuExpanded] = useState(false);
 
-    // Vehicle health and link health are judged separately and then combined,
-    // so neither can quietly mask the other.
     const level = worst(alertLevel(vehicle), linkSeverity(connection.status, packetAge));
 
-    // Readings are struck through only once a link that was working stops. An
-    // idle link has nothing to be stale about.
+    // An idle link has nothing to be stale about.
     const stale = isLinkFailing(connection.status);
     const unknown = isLinkIdle(connection.status);
     const staleFor = stale && packetAge !== null ? Math.round(packetAge / 1000) : null;
-    // A couple of seconds of silence is ordinary on a radio link; sustained
-    // silence is not, and is shown at the same weight as a dead transport.
+    // A couple of seconds of silence is ordinary on a radio link.
     const severe = linkSeverity(connection.status, packetAge) === "danger";
 
-    // An operator must never be left browsing the menu, in a degraded strip, at
-    // the moment something goes wrong. Escalation into danger closes it for
-    // them rather than waiting for them to notice.
+    // Going into danger closes the menu, so the operator isn't left in a compact strip.
     const previousLevel = useRef(level);
     useEffect(() => {
         if (level === "danger" && previousLevel.current !== "danger") {
@@ -70,10 +56,7 @@ export default function TopBar({vehicle, settings, openIds, page, mission, onRes
         previousLevel.current = level;
     }, [level]);
 
-    // The whole strip's background carries link health, rather than any one
-    // reading, so it stays visible regardless of how the surrounding panels
-    // are arranged. Losing only starts pulsing after a second of silence — a
-    // radio hiccup that clears in a beat is not worth animating for.
+    // Pulses only after a second of silence, ignoring brief radio hiccups.
     const [pulseWarn, setPulseWarn] = useState(false);
     useEffect(() => {
         if (connection.status !== "losing") {
@@ -84,9 +67,7 @@ export default function TopBar({vehicle, settings, openIds, page, mission, onRes
         return () => window.clearTimeout(timer);
     }, [connection.status]);
 
-    // Lost flashes red to catch a glance, then holds a steady red tint for as
-    // long as the link stays down, rather than fading back to normal, which
-    // would read as "resolved" while it is not.
+    // Flashes, then holds steady: fading back to normal would read as resolved.
     const [lostStage, setLostStage] = useState<"flash" | "steady" | null>(null);
     useEffect(() => {
         if (connection.status !== "lost") {
@@ -125,14 +106,8 @@ export default function TopBar({vehicle, settings, openIds, page, mission, onRes
                 items: [
                     {label: "Logs", action: () => navigation.openPage("sdcardLogs")},
                     {label: "Scripts", action: () => navigation.openPage("sdcardScripting")},
-                    // Parameters was dropped: ArduPilot doesn't write a
-                    // `.param` file to the card, only an opaque binary
-                    // EEPROM backup (`APM/STRG_BAK`) with no names in it —
-                    // there was never anything real for this to show.
-                    //
-                    // Separated from the pages above: this isn't a
-                    // destination, it's the setting that decides what they
-                    // all show.
+                    // No Parameters page: ArduPilot only writes an opaque EEPROM backup
+                    // (`APM/STRG_BAK`) to the card.
                     {label: "Choose Folder…", action: sdCard.chooseFolder, separatorBefore: true},
                 ],
             },
@@ -158,9 +133,6 @@ export default function TopBar({vehicle, settings, openIds, page, mission, onRes
             {
                 label: "View",
                 items: [
-                    // Panels live here rather than in their own control: opening
-                    // one is a low-frequency action and does not earn permanent
-                    // space on a strip this dense.
                     ...PANEL_DEFINITIONS.map((panel) => ({
                         label: panel.title,
                         checked: openIds.has(panel.id),
@@ -173,10 +145,6 @@ export default function TopBar({vehicle, settings, openIds, page, mission, onRes
                 ],
             },
             {
-                // Not "Settings": Preferences is the only actual setting here —
-                // About and the Inspector are look-up/diagnostic tools, not
-                // configuration, and don't belong under that name. "Help" is
-                // the conventional home for exactly this mix.
                 label: "Help",
                 items: [
                     {label: "Preferences…", action: () => navigation.openPage("settings")},
@@ -204,9 +172,6 @@ export default function TopBar({vehicle, settings, openIds, page, mission, onRes
         >
             <AppMenu menus={menus} expanded={menuExpanded} onExpandedChange={setMenuExpanded}/>
 
-            {/* A sibling of the menu, not a fixed corner — expanding the menu
-                grows it, which pushes this along for free without needing to
-                know the menu's width itself. */}
             {page !== null && (
                 <div className="flex items-stretch border-l border-border-subtle">
                     <button
@@ -223,8 +188,7 @@ export default function TopBar({vehicle, settings, openIds, page, mission, onRes
                 </div>
             )}
 
-            {/* Takes the free space between the menu and the readings, so it
-                gives way first when the menu expands. */}
+            {/* Gives way first when the menu expands. */}
             <TopBarStatus/>
 
             {/* Anchored right so expanding the menu never pushes the readings. */}
@@ -301,9 +265,8 @@ export default function TopBar({vehicle, settings, openIds, page, mission, onRes
                     unknown={unknown}
                     severe={severe}
                 />
-                {/* Last on the strip: when the link drops every reading to its
-                    left goes stale at once, so the remedy sits beside the
-                    symptom rather than across the window. */}
+                {/* Last on the strip, beside the readings that go stale when the link
+                    drops. */}
                 <ConnectControl
                     connection={connection}
                     armed={vehicle.armed}

@@ -1,9 +1,5 @@
-//! `aetherius-cli` — use a running Aetherius GCS from a terminal.
-//!
-//! A thin client: it parses the command line against the shared catalog,
-//! reads or writes any local files the command involves, and sends one
-//! request to the app, which does the work over its own vehicle link and
-//! shows the request in its CLI panel.
+//! `aetherius-cli`: a thin client that handles local files and sends one request to the running
+//! app, which does the work over its own vehicle link.
 
 mod format;
 mod help;
@@ -29,7 +25,6 @@ use aetherius_cli::protocol::{
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
-/// An error the CLI raises itself, before or after talking to the app.
 struct Failure {
     code: &'static str,
     message: String,
@@ -150,8 +145,6 @@ fn arg_str<'a>(args: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
 
-/// What to do with the reply after it arrives, for commands that write
-/// local files.
 enum After {
     Nothing,
     SaveParams { path: PathBuf },
@@ -159,8 +152,7 @@ enum After {
     Export { path: PathBuf, jsonl: bool },
 }
 
-/// Reads whatever local files the command sends, and checks the ones it will
-/// write, before anything goes to the app.
+/// Reads the files to send and checks the ones to write before anything goes to the app.
 fn prepare(command: &CommandDef, args: &mut Map<String, Value>) -> Result<After, Failure> {
     match command.name {
         "params diff" | "params apply" => {
@@ -241,8 +233,6 @@ fn prepare(command: &CommandDef, args: &mut Map<String, Value>) -> Result<After,
     }
 }
 
-/// One CSV cell: empty for null, text quoted when it holds a comma, quote or
-/// line break.
 fn csv_cell(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
@@ -252,8 +242,7 @@ fn csv_cell(value: &Value) -> String {
     }
 }
 
-/// Writes the files a reply carries, and swaps bulky fields in `data` for
-/// what `--json` should show.
+/// Also swaps bulky fields in `data` for what `--json` should show.
 fn finish(after: &After, data: &mut Value) -> Result<(), Failure> {
     match after {
         After::Nothing => Ok(()),
@@ -504,7 +493,6 @@ fn streaming_end(command: &CommandDef, parsed: &Parsed) -> bool {
     command.item.is_some() && (parsed.args.get("follow").is_some() || parsed.args.get("watch").is_some())
 }
 
-/// Every `.lua` file under `dir`, relative path → (modified time, size).
 fn scan_lua(dir: &Path) -> HashMap<String, (SystemTime, u64)> {
     let mut found = HashMap::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -526,9 +514,8 @@ fn scan_lua(dir: &Path) -> HashMap<String, (SystemTime, u64)> {
     found
 }
 
-/// `script push --watch`: pushes each `.lua` file under `dir` once it has
-/// been saved and left alone for 500 ms. Files already there are only
-/// remembered, not pushed.
+/// Pushes each `.lua` file once it's been left alone for 500 ms. Files already there are only
+/// remembered.
 fn watch_folder(dir: &Path, writer: &Arc<Mutex<TcpStream>>) {
     let mut known = scan_lua(dir);
     let mut changed: HashMap<String, Instant> = HashMap::new();

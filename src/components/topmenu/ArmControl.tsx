@@ -12,9 +12,7 @@ interface ArmControlProps {
 
 type PendingAction = "arm" | "disarm";
 
-/** How long the confirm button must be held before the command fires. Long
- * enough that it can't be triggered by an accidental click or drag, short
- * enough that it isn't itself an obstacle in an emergency disarm. */
+/** Too long for an accidental click, short enough for an emergency disarm. */
 const HOLD_MS = 1_000;
 
 export default function ArmControl({armed, stale, staleFor, unknown, severe}: ArmControlProps) {
@@ -53,9 +51,7 @@ export default function ArmControl({armed, stale, staleFor, unknown, severe}: Ar
         };
     }, [open]);
 
-    // Holding through a state flip (armed while "arm" is still selected, say
-    // a heartbeat lands while the pointer is still down) would fire the wrong
-    // command, so the in-progress hold is abandoned rather than trusted.
+    // Arming may flip mid-hold, which would fire the wrong command.
     useEffect(() => {
         cancelHold();
         setPending(null);

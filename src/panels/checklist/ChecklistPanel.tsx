@@ -23,17 +23,15 @@ function makeId(): string {
     return Math.random().toString(36).slice(2, 10);
 }
 
-/** The panel always has at least one checklist to show, so a fresh install
- * starts on an empty one rather than any built-in list. */
+/** There's always at least one checklist. */
 function emptyChecklist(): ChecklistFile {
     return {version: 1, name: "New Checklist", items: []};
 }
 
-/** The built-in "First-Time Setup" list earlier versions seeded on first
- * launch — matched by its stock name and `setup-NN` item ids so a list the
- * operator made themselves is never caught by it. Dropped from saved state on
- * load: it would otherwise survive in every install that ever opened this
- * panel, and as the only list it couldn't even be deleted by hand. */
+/**
+ * Older versions seeded a "First-Time Setup" list; it's dropped on load. Matched by name and
+ * `setup-NN` ids, so the operator's own lists are safe.
+ */
 function isRetiredSetupChecklist(checklist: ChecklistFile): boolean {
     return (
         checklist.name === "First-Time Setup" &&
@@ -78,14 +76,12 @@ function buildAutoTitle(item: ChecklistItem): string {
     return parts.join("\n");
 }
 
-// ---------- ItemRow ----------
-
 interface ItemRowProps {
     item: ChecklistItem;
     effectiveChecked: boolean;
-    /** True when an auto condition is currently controlling this item's state. */
+    /** An auto condition is currently controlling this item. */
     autoActive: boolean;
-    /** True when the item has any auto condition defined — toggle is always disabled. */
+    /** Has any auto condition, which disables the toggle. */
     hasAuto: boolean;
     isFirst: boolean;
     isLast: boolean;
@@ -118,7 +114,6 @@ function ItemRow({
 
     return (
         <div className="group flex items-center border-b border-border-subtle/40 px-2 py-1 last:border-b-0 hover:bg-layer-hover-01">
-            {/* Checkbox */}
             <button
                 className={[
                     "mr-2 shrink-0 transition-opacity",
@@ -134,7 +129,6 @@ function ItemRow({
                 }
             </button>
 
-            {/* Text / inline edit */}
             <div className="min-w-0 flex-1">
                 {isEditing ? (
                     <input
@@ -162,7 +156,6 @@ function ItemRow({
                 )}
             </div>
 
-            {/* Auto-condition indicator */}
             {hasAuto && (
                 <span
                     className={["ml-1 shrink-0", autoActive ? "text-state-info" : "text-text-helper"].join(" ")}
@@ -172,7 +165,6 @@ function ItemRow({
                 </span>
             )}
 
-            {/* Reorder / delete — visible on hover */}
             <div className="ml-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                 <button
                     className="p-0.5 text-text-helper hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
@@ -202,8 +194,6 @@ function ItemRow({
     );
 }
 
-// ---------- ChecklistPanel ----------
-
 export default function ChecklistPanel({panel: _panel, area: _area}: {panel: PanelDefinition; area: PanelArea}) {
     const vehicle = useVehicle();
     const connection = useConnection();
@@ -230,8 +220,6 @@ export default function ChecklistPanel({panel: _panel, area: _area}: {panel: Pan
 
     const {checklists, activeIndex} = state;
     const current = checklists[activeIndex] ?? null;
-
-    // ---------- item mutations ----------
 
     function updateItems(fn: (items: ChecklistItem[]) => ChecklistItem[]): void {
         setState((prev) => ({
@@ -288,8 +276,6 @@ export default function ChecklistPanel({panel: _panel, area: _area}: {panel: Pan
         setEditingItemId(null);
     }
 
-    // ---------- checklist-level ----------
-
     function createChecklist(): void {
         const newCl: ChecklistFile = {version: 1, name: "New Checklist", items: []};
         setState((prev) => ({
@@ -331,8 +317,6 @@ export default function ChecklistPanel({panel: _panel, area: _area}: {panel: Pan
         setState((prev) => ({...prev, activeIndex: index}));
     }
 
-    // ---------- file I/O ----------
-
     async function exportChecklist(): Promise<void> {
         if (!current) return;
         setError(null);
@@ -370,14 +354,11 @@ export default function ChecklistPanel({panel: _panel, area: _area}: {panel: Pan
         }
     }
 
-    // ---------- render ----------
-
     const items = current?.items ?? [];
     const doneCount = items.filter((item) => getEffectiveChecked(item, vehicle, connection.status)).length;
 
     return (
         <div className="flex h-full flex-col bg-background">
-            {/* Header */}
             <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5">
                 {editingName ? (
                     <input
@@ -425,7 +406,6 @@ export default function ChecklistPanel({panel: _panel, area: _area}: {panel: Pan
                 </button>
             </div>
 
-            {/* Error banner */}
             {error && (
                 <div className="flex shrink-0 items-center justify-between border-b border-state-danger/40 bg-state-danger/10 px-3 py-1.5">
                     <span className="text-label text-state-danger">{error}</span>
@@ -435,7 +415,6 @@ export default function ChecklistPanel({panel: _panel, area: _area}: {panel: Pan
                 </div>
             )}
 
-            {/* Item list */}
             <div className="min-h-0 flex-1 overflow-y-auto">
                 {items.length === 0 ? (
                     <div className="px-3 py-4 text-center text-label text-text-helper">
@@ -466,7 +445,6 @@ export default function ChecklistPanel({panel: _panel, area: _area}: {panel: Pan
                 )}
             </div>
 
-            {/* Footer */}
             <div className="flex shrink-0 items-center border-t border-border-subtle px-2 py-1.5">
                 <span className="ml-auto text-micro text-text-helper tabular-nums">
                     {doneCount}/{items.length}

@@ -1,6 +1,3 @@
-/* The Aetherius mark: a quad-X airframe drawn square, in Carbon's own
-   geometry. Drawn in `currentColor` so it takes the surrounding text colour
-   rather than carrying a fixed fill of its own. */
 export default function Logo({size = 16, className}: {size?: number; className?: string}) {
     return (
         <svg

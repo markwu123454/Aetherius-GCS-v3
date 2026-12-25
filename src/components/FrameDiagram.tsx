@@ -1,11 +1,7 @@
 import type {FrameLayout, FrameLine, FrameSchematic} from "@/lib/frames/motorLayouts.ts";
 
-/*
- * Proportions are ArduPilot's own, from build_motor_diagrams.py, so a frame
- * here sits in its box the way the official diagram does: the frame radius
- * grows with the number of distinct motor positions, and the rotor ring and
- * arrow shape are the same size relative to it.
- */
+/* Proportions from ArduPilot's build_motor_diagrams.py: the frame radius grows with the number
+   of distinct motor positions. */
 const FRAME_BASE_RADIUS = 385;
 const DIAGRAM_SCALING: Record<number, number> = {2: 1.1, 3: 1.25, 4: 1, 5: 1.1, 6: 1.25, 7: 1.6, 8: 1.6, 9: 1.66, 10: 1.8};
 const DODECAHEXA_MULTIPLIER = 1.2;
@@ -14,22 +10,18 @@ const MARK_RADIUS = 42;
 const SERVO_SIZE: [number, number] = [44, 64];
 /** Outer edge of the spin ring; its band runs from 91 to 101. */
 const RING_RADIUS = 101;
-/** Radius of the single arc drawn around a highlighted motor. */
 const HIGHLIGHT_RADIUS = 66;
-/** A coaxial pair shares one position; top-down, the two marks are drawn
- * this far apart, the top one above and over the bottom one. Where the data
- * doesn't say which is on top (Coax), the lower motor number goes up. */
+/** Spacing between a coaxial pair's marks, top motor above and drawn over the bottom one. */
 const STACK_OFFSET = 30;
 const PADDING = 16;
 
-/** One half of ArduPilot's prop arc: a band over the top of the rotor ending
- * in an arrowhead, in the clockwise direction. Two of these, the second
- * turned 180°, are the whole ring. */
+/** One half of ArduPilot's clockwise prop arc; the other half is this turned 180°. */
 const PROP_HALF_ARC = "M -90 -6 A 91 91 0 0 1 89 -23 L 74 -21 L 101 4 A 101 101 0 0 0 -100 -14 Z";
 
-/** Spin colours, from the app's palette: green clockwise, cyan
- * counter-clockwise, purple where the direction doesn't matter (no yaw
- * torque) or isn't stated. */
+/**
+ * Green clockwise, cyan counter-clockwise, purple where direction doesn't matter or isn't
+ * stated.
+ */
 const SPIN_COLORS: Record<"CW" | "CCW" | "Either", string> = {
     CW: "var(--color-green-40)",
     CCW: "var(--color-cyan-40)",
@@ -41,7 +33,7 @@ interface Mark {
     x: number;
     y: number;
     spin: "CW" | "CCW" | "Either" | null;
-    /** What's written in the mark — the MotorN number, or a schematic label. */
+    /** MotorN number or schematic label. */
     label?: string;
     number?: number;
     testOrder?: number;
@@ -52,8 +44,7 @@ interface Mark {
     alsoNumbers?: number[];
 }
 
-/** Marks to draw. An output that duplicates another's signal (`sameAs`)
- * isn't a separate thing on the frame, so it folds into that mark's label. */
+/** An output duplicating another's signal (`sameAs`) folds into that mark's label. */
 function marksOf(frame: FrameLayout | FrameSchematic): Mark[] {
     if (!("motors" in frame)) return frame.marks;
     return frame.motors.filter((m) => m.sameAs === undefined).map((m) => {
@@ -62,8 +53,7 @@ function marksOf(frame: FrameLayout | FrameSchematic): Mark[] {
     });
 }
 
-/** Up (-1) or down (+1) for a mark sharing its position with another: the
- * data's own top/bottom where it has one, else lower number up. */
+/** Up (-1) or down (+1) within a stacked pair; without data, the lower number goes up. */
 function stackSide(m: Mark, marks: Mark[]): number {
     if (m.stack) return m.stack === "top" ? -1 : 1;
     const twins = marks.filter((o) => o.kind !== "rotor" && o.x === m.x && o.y === m.y);
@@ -72,9 +62,10 @@ function stackSide(m: Mark, marks: Mark[]): number {
     return (m.number ?? Infinity) === lowest ? -1 : 1;
 }
 
-/** The same foreshortening as `cantMatrix`, applied to a point: ArduPilot
- * tilts a canted rotor about an axis through the diagram's center, so the
- * tilt moves the rotor as well as squashing it — onto the end of its rod. */
+/**
+ * `cantMatrix` for a point: the tilt axis runs through the diagram's center, so the rotor moves
+ * too.
+ */
 function cantPoint([ax, ay]: [number, number], x: number, y: number): [number, number] {
     const t = Math.atan2(ay, ax);
     const k = Math.cos(Math.PI / 4);
@@ -84,8 +75,7 @@ function cantPoint([ax, ay]: [number, number], x: number, y: number): [number, n
     return [(c * c + k * s * s) * x + b * y, b * x + (s * s + k * c * c) * y];
 }
 
-/** R(θ)·S(1, cos45°)·R(-θ): squashes a rotor across its cant axis, which is
- * how a rotor tilted 45° about that axis looks from straight above. */
+/** R(θ)·S(1, cos45°)·R(-θ): a rotor tilted 45° about the cant axis, seen from above. */
 function cantMatrix([ax, ay]: [number, number]): string {
     const t = Math.atan2(ay, ax);
     const k = Math.cos(Math.PI / 4);
@@ -130,28 +120,17 @@ function SpinRing({spin}: {spin: "CW" | "CCW" | "Either"}) {
 
 interface FrameDiagramProps {
     frame: FrameLayout | FrameSchematic;
-    /** Ring and arrows around every motor, coloured by spin direction. */
     spin?: boolean;
-    /** MotorN numbers (or schematic labels) in the marks. */
     numbers?: boolean;
-    /** ArduPilot's motor test letters (A = first tested) beside each motor. */
+    /** ArduPilot's motor test letters (A = first tested). */
     letters?: boolean;
-    /** Motor number to draw emphasised — which one, and when, is the caller's
-     * call; this only knows how it looks. */
     highlight?: number | null;
     className?: string;
 }
 
 /**
- * Any frame, top-down, from its layout data: frame lines, the body with a
- * nose chevron, and a mark per motor (circle), servo (outlined rectangle) or
- * helicopter rotor (disc outline — no hub, so the body and nose chevron
- * under a centered rotor stay visible). Everything past the frame itself is an opt-in
- * layer, so each page draws only what it needs from the one drawing.
- *
- * Every frame comes from motorLayouts.json (generated and checked against
- * ArduPilot's official diagrams by `npm run build:motor-layouts`), so there's
- * no per-frame drawing code — a new frame type is a rebuild of that data.
+ * Top-down view of any frame. Data comes from motorLayouts.json, so a new frame type only needs
+ * `npm run build:motor-layouts`.
  */
 export default function FrameDiagram({
     frame,
@@ -170,28 +149,25 @@ export default function FrameDiagram({
         const side = stackSide(m, marks);
         return {...m, px, py: py + side * STACK_OFFSET, side};
     });
-    // The lower mark of a stacked pair first, so the upper one is drawn over it.
+    // Lower mark first, so the upper one is drawn over it.
     const drawOrder = [...placed].sort((a, b) => b.side - a.side);
     const isHighlighted = (p: Mark) => highlight !== null && (p.number === highlight || (p.alsoNumbers?.includes(highlight) ?? false));
 
     const lines: FrameLine[] = frame.frameLines ?? marks.map((m) => [0, 0, m.x, m.y]);
     const svgLines = lines.map(([x1, y1, x2, y2]) => [x1 * radius, -y1 * radius, x2 * radius, -y2 * radius]);
 
-    // Test letters sit outside the ring: radially for a lone motor, beside
-    // the mark for a stacked pair (which share a direction from center).
+    // Outside the ring: radially for a lone motor, beside the mark for a stacked pair.
     const letterAt = (p: (typeof placed)[number]): [number, number] => {
         if (p.kind === "servo") return [p.px + 70, p.py];
         if (p.side !== 0) return [p.px + (p.px >= 0 ? 1 : -1) * (RING_RADIUS + 40), p.py];
         const r = Math.hypot(p.px, p.py);
-        // A motor at the center has no outward direction; put its letter to
-        // the right of the ring rather than on top of its own number.
+        // A motor at the center has no outward direction.
         if (r < 1) return [p.px + RING_RADIUS + 40, p.py];
         const out = r + RING_RADIUS + 36;
         return [(p.px / r) * out, (p.py / r) * out];
     };
 
-    // Box every layer that could be drawn, so the frame sits in the same place
-    // whichever motor is highlighted.
+    // Boxes every possible layer, so highlighting doesn't move the frame.
     const reach = (p: (typeof placed)[number]) =>
         p.kind === "rotor" ? (p.size ?? 0.3) * radius + 8 : p.kind === "servo" ? SERVO_SIZE[1] / 2 + 6 : spin ? RING_RADIUS : HIGHLIGHT_RADIUS + 12;
     const xs: number[] = [-45, 45];
@@ -219,8 +195,7 @@ export default function FrameDiagram({
             viewBox={`${minX} ${minY} ${width} ${height}`}
             role="img"
             aria-label={`${frame.typeName} layout`}
-            // Body letter-spacing is in px; at this viewBox's scale it would
-            // still drag centered labels sideways, so turn it off.
+            // Letter-spacing is in px and would shift centered labels at this scale.
             style={{letterSpacing: 0}}
             className={className}
         >
@@ -277,8 +252,7 @@ export default function FrameDiagram({
                 );
             })}
 
-            {/* Text after every mark, so the top motor of a stacked pair can't
-                paint over the bottom one's number. */}
+            {/* Text last, so a top motor can't paint over the bottom one's number. */}
             {numbers && drawOrder.filter((p) => p.label && p.kind !== "rotor").map((p, i) => (
                 <text
                     key={`label-${i}`}

@@ -38,12 +38,8 @@ body {
     }
 }
 
-/* Link health is shown as the top strip's own background rather than through
-   any one reading, so it stays visible no matter how the surrounding panels
-   are arranged. Losing pulses amber once silence has gone on long enough to
-   be worth noticing; lost flashes red a few times to catch a glance, then
-   holds a steady red tint for as long as the link stays down rather than
-   fading back to normal, which would read as "resolved" while it is not. */
+/* Link health tints the whole top strip: losing pulses amber; lost flashes red, then stays red,
+   since fading back would read as resolved. */
 .topbar-pulse-warn {
     animation: topbar-pulse-warn 2.4s var(--ease-productive) infinite;
 }
@@ -88,12 +84,6 @@ body {
     }
 }
 
-/* Link health is shown as the top strip's own background rather than through
-   any one reading, so it stays visible no matter how the surrounding panels
-   are arranged. Losing pulses amber once silence has gone on long enough to
-   be worth noticing; lost flashes red a few times to catch a glance, then
-   holds a steady red tint for as long as the link stays down rather than
-   fading back to normal, which would read as "resolved" while it is not. */
 .topbar-pulse-warn {
     animation: topbar-pulse-warn 2.4s var(--ease-productive) infinite;
 }
@@ -138,12 +128,6 @@ body {
     }
 }
 
-/* Link health is shown as the top strip's own background rather than through
-   any one reading, so it stays visible no matter how the surrounding panels
-   are arranged. Losing pulses amber once silence has gone on long enough to
-   be worth noticing; lost flashes red a few times to catch a glance, then
-   holds a steady red tint for as long as the link stays down rather than
-   fading back to normal, which would read as "resolved" while it is not. */
 .topbar-pulse-warn {
     animation: topbar-pulse-warn 2.4s var(--ease-productive) infinite;
 }
@@ -168,8 +152,7 @@ body {
     }
 }
 
-/* "Where is it" cue for reopening a panel that's already on screen — an inset
-   ring so it never nudges layout, unlike a real border would. */
+/* Inset ring, so it doesn't shift layout. */
 @keyframes panel-flash {
     0% {
         box-shadow: inset 0 0 0 2px var(--color-state-info);

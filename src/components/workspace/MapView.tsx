@@ -13,34 +13,19 @@ import {useSettings} from "@/lib/settings/useSettings.ts";
 import {useUploadedWaypoints} from "@/lib/mission/useMission.ts";
 import {resolveToken} from "@/lib/airspace/airspace.ts";
 
-/** Camera zoom the first fix settles at — close enough to be useful, not so
- * close that a GPS jump before the fix settles reads as a wild camera swing. */
 const FIRST_FIX_ZOOM = 17;
 
-/**
- * `LocationCurrent`'s arrow tip points ~45° off north (up-and-right) in its
- * own artwork, not straight up. Rotating it to a compass heading has to
- * correct for that, or a heading of 0 (north) would visibly point northeast.
- */
+/** The `LocationCurrent` artwork points northeast, not north. */
 const LOCATION_CURRENT_BEARING = 45;
 
 /**
- * Bounds on the gap between two fixes used to pace the interpolation below.
- * Below the floor, a near-zero interval would turn into a near-infinite
- * interpolation speed for one frame; above the ceiling (a link hiccup, or
- * simply the first fix after connecting), a fix that arrived late is snapped
- * to rather than eased toward, so catching up doesn't play out as visible
- * slow motion.
+ * Bounds on the gap between fixes: below the floor interpolation speed blows up; above the
+ * ceiling, a late fix is snapped to.
  */
 const MIN_INTERPOLATE_MS = 20;
 const MAX_INTERPOLATE_MS = 500;
 
-/** Fraction of the remaining gap to the auto-zoom target closed per tick
- * (~60fps) — eases the camera toward it instead of snapping straight to
- * whatever the current groundspeed/altitude implies, since that value can
- * shift a little from one telemetry update to the next. At this rate the
- * camera covers ~86% of the distance to a new target in about a quarter
- * second. */
+/** Fraction of the remaining zoom gap closed per tick (~60fps), about 86% in a quarter second. */
 const AUTO_ZOOM_EASE = 0.06;
 
 function clamp(value: number, min: number, max: number): number {
@@ -51,9 +36,7 @@ function lerp(a: number, b: number, t: number): number {
     return a + (b - a) * t;
 }
 
-/** Shortest-path interpolation across the 0/360 wrap, so a heading crossing
- * north turns the marker the short way rather than spinning it almost all
- * the way around. */
+/** Shortest path across the 0/360 wrap. */
 function lerpAngle(a: number, b: number, t: number): number {
     const delta = ((((b - a) % 360) + 540) % 360) - 180;
     return a + delta * t;
@@ -64,11 +47,8 @@ function lerpLngLat(a: [number, number], b: [number, number], t: number): [numbe
 }
 
 /**
- * The icon with optional attitude tilt: scaleX compresses left-right (roll),
- * scaleY compresses front-back (pitch). Applied in the icon's own pre-rotation
- * frame so MapLibre's heading rotation keeps the axes aligned with the drone's
- * body. For planes the 45° artwork offset makes this slightly impure, but the
- * effect still reads as tilt.
+ * scaleX is roll, scaleY is pitch, applied before MapLibre's heading rotation so they stay
+ * aligned with the body.
  */
 function VehicleMarkerIcon({kind, roll, pitch}: {kind: VehicleKind | null; roll: number; pitch: number}) {
     const icon = kind === "multirotor" ? <Drone size={28}/> : <LocationCurrent size={28}/>;
@@ -79,7 +59,7 @@ function VehicleMarkerIcon({kind, roll, pitch}: {kind: VehicleKind | null; roll:
             transform: `perspective(80px) rotateX(${-pitch}deg) rotateY(${roll}deg)`,
             transformOrigin: "center",
         }}>
-            {/* Back face offset into the page — becomes visible as thickness when tilted. */}
+            {/* Visible as thickness when tilted. */}
             <div style={{position: "absolute", inset: 0, transform: "translateZ(-3px)", opacity: 0.45}}>
                 {icon}
             </div>
@@ -109,20 +89,13 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
     const pitch = tiltActive ? (vehicle.attitude?.pitch ?? 0) : 0;
     const markerRef = useRef<Marker | null>(null);
     const iconRootRef = useRef<Root | null>(null);
-    const hasCenteredRef = useRef(false);
+    /** A stand-in is where the vehicle is assumed to be while it reports 0,0. */
+    const centeredOnRef = useRef<"standIn" | "fix" | null>(null);
     const missionMarkersRef = useRef<Marker[]>([]);
     const [following, setFollowing] = useState(false);
 
-    // The tick loop's own source of truth for whether to keep calling
-    // `jumpTo` — set synchronously, in the same call as `setFollowing`,
-    // rather than mirrored from `following` via an effect. An effect only
-    // runs after React re-renders, which during an active drag can lag the
-    // tick loop's own 60fps `requestAnimationFrame` calls by several frames:
-    // long enough for `jumpTo` to keep re-centering on the vehicle and cancel
-    // out the drag the user is actively performing, making the map look like
-    // it can't be dragged at all. Reading and writing this ref is the only
-    // thing that has to be instantaneous; the `following` state is purely for
-    // the button's own styling, which can lag a frame with no visible cost.
+    // A ref because state lags the tick loop by several frames, during which `jumpTo` would
+    // cancel the user's drag. `following` only styles the button.
     const followingRef = useRef(false);
 
     function setFollowingNow(value: boolean): void {
@@ -135,8 +108,6 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         vehicleKindRef.current = vehicleKind;
     }, [vehicleKind]);
 
-    // Read by the tick loop below, which runs on its own rAF clock rather
-    // than in response to a render — same reasoning as `vehicleKindRef`.
     const autoZoomModeRef = useRef(autoZoomMode);
     useEffect(() => {
         autoZoomModeRef.current = autoZoomMode;
@@ -152,43 +123,24 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         altitudeRef.current = position?.alt ?? null;
     }, [position]);
 
-    // A deliberate eased camera move in flight — the first-fix flight-in, or
-    // the recenter button — that the follow tick below must not fight. Both
-    // an `easeTo` and a per-frame `jumpTo` are direct camera commands; without
-    // this, the very next animation frame would cut the ease off almost
-    // before it starts.
+    // A deliberate eased camera move is in flight; the tick loop's `jumpTo` would cut it off.
     const recenteringRef = useRef(false);
 
-    // The last two fixes and when each arrived, in browser time — what the
-    // tick loop interpolates between. Not React state: nothing here should
-    // trigger a render, only what the map draws on its own clock.
+    // The last two fixes and their arrival times, which the tick loop interpolates between.
     const previousFixRef = useRef<{lngLat: [number, number]; heading: number; at: number} | null>(null);
     const latestFixRef = useRef<{lngLat: [number, number]; heading: number; at: number} | null>(null);
 
-    // Runs after `useBaseMap`'s own effect within the same commit, so the map
-    // instance already exists. These listeners die with the map itself (torn
-    // down by `useBaseMap`'s cleanup), so there's nothing to unregister here.
+    // Runs after `useBaseMap`'s effect, so the map exists. The listeners die with it.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return;
 
-        // The operator taking the camera back. `mousedown`/`touchstart`, not
-        // `dragstart` — `dragstart` only fires once MapLibre's own gesture
-        // recognition decides the pointer has moved enough to count as a
-        // drag, and every frame before that the tick loop's `jumpTo` (while
-        // following) keeps winning and resetting the camera right back,
-        // which for a vehicle sitting still made a whole short drag gesture
-        // look completely inert. `mousedown` fires the instant the pointer
-        // goes down, closing that gap — and as a side effect, a plain click
-        // (not just a drag) now stops tracking too, which reads as more
-        // predictable than only some pointer gestures taking the camera back.
+        // Not `dragstart`, which fires late enough for the tick loop's `jumpTo` to swallow
+        // short drags.
         map.on("mousedown", () => setFollowingNow(false));
         map.on("touchstart", () => setFollowingNow(false));
 
-        // Zoom needs an extra check dragstart doesn't: zoomstart fires for
-        // both a user's wheel/pinch/double-click *and* our own easeTo (the
-        // first-fix flight-in changes zoom too). `originalEvent` is only set
-        // for the former, so this doesn't cancel follow the moment it starts.
+        // `zoomstart` also fires for our own easeTo; only user gestures have `originalEvent`.
         map.on("zoomstart", (event) => {
             if (event.originalEvent) {
                 setFollowingNow(false);
@@ -196,9 +148,6 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         });
     }, [mapRef]);
 
-    // The marker and its React icon root are this component's own, unlike the
-    // map itself — `useBaseMap` knows nothing about them, so their teardown
-    // stays here.
     useEffect(() => {
         return () => {
             iconRootRef.current?.unmount();
@@ -210,25 +159,18 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         };
     }, []);
 
-    // Keep the icon scale current when attitude or the tilt setting changes,
-    // independently of position updates.
     useEffect(() => {
         iconRootRef.current?.render(<VehicleMarkerIcon kind={vehicleKind} roll={roll} pitch={pitch}/>);
     }, [vehicleKind, roll, pitch]);
 
-    // Track layers — added before airspace so they render beneath it. Gray for
-    // disarmed movement, blue for armed flight. Both source/layer pairs are
-    // created once here; data is kept current by the effect below.
+    // Added before airspace so it renders beneath. Gray is disarmed, blue is armed.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
 
         const empty = {type: "Feature" as const, properties: {} as Record<string, never>, geometry: {type: "MultiLineString" as const, coordinates: [] as [number, number][][]}};
 
-        // Guarded like every other source here: `styleReady` can go false and
-        // back to true while the same style (and these sources) is still in
-        // place, and a second addSource throws — which unmounted the whole app
-        // on a slow first launch.
+        // `styleReady` can toggle while the sources remain, and a second addSource throws.
         if (!map.getSource("track-disarmed")) {
             map.addSource("track-disarmed", {type: "geojson", data: empty});
             map.addLayer({
@@ -259,9 +201,8 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         (map.getSource("track-armed") as GeoJSONSource)?.setData(track.armed as never);
     }, [styleReady, track, mapRef]);
 
-    // Airspace layers. Each class gets a source plus a fill and an outline, all
-    // added once and then shown or hidden — tearing them down on every toggle
-    // would re-upload the geometry to the GPU, and Class E is 4,327 polygons.
+    // Added once and then shown or hidden: re-uploading Class E's 4,327 polygons on every
+    // toggle is slow.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -282,15 +223,10 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
                     id: fillId,
                     type: "fill",
                     source: sourceId,
-                    // Low enough to read as a tint over satellite imagery —
-                    // these overlap heavily, and stacked shelves at a busy
-                    // field would otherwise turn the ground opaque.
+                    // Low because shelves overlap heavily at busy fields.
                     paint: {"fill-color": color, "fill-opacity": 0.08},
                 });
-                // Solid and dashed are two layers toggled by visibility rather
-                // than one whose dash array is edited. MapLibre has no value
-                // meaning "no dashes", so going from dashed back to solid on a
-                // live layer has nothing to set.
+                // Two layers, because MapLibre can't reset a dash array to solid.
                 map.addLayer({
                     id: lineId,
                     type: "line",
@@ -320,8 +256,6 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         }
     }, [styleReady, airspace.loaded, airspace.classes]);
 
-    // Mission route: dashed orange line connecting uploaded waypoints in order.
-    // Source and layer are created once; data is refreshed on every new upload.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -358,10 +292,7 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         });
     }, [styleReady, mapRef, uploadedWaypoints]);
 
-    // Mission waypoint markers: numbered circles, non-interactive, active WP
-    // highlighted. Reconciled from scratch whenever the uploaded list or active
-    // seq changes — the list is short enough that a full rebuild is simpler than
-    // a diff, and WP transitions during a mission are infrequent.
+    // Rebuilt from scratch: the list is short and changes are rare.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !styleReady) return;
@@ -401,25 +332,37 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         }
     }, [styleReady, mapRef, uploadedWaypoints, vehicle.currentWp, vehicle.vehicleKind]);
 
-    // Records each new fix and (re)creates the marker — the actual on-screen
-    // position is the tick loop's job, below. Kept separate so a fix arriving
-    // doesn't have to fight a still-running interpolation toward the previous
-    // one: this only ever records where the marker is headed next.
+    // Only records where the marker is headed; the tick loop below moves it.
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !position) return;
 
         const lngLat: [number, number] = [position.lon, position.lat];
 
+        if (position.source !== "gps") {
+            // Drawing the vehicle at a stand-in would show it where it isn't. The fixes go too,
+            // so the next one doesn't glide in from a stale position.
+            markerRef.current?.remove();
+            previousFixRef.current = null;
+            latestFixRef.current = null;
+            if (centeredOnRef.current === null) {
+                centeredOnRef.current = "standIn";
+                map.easeTo({center: lngLat, zoom: FIRST_FIX_ZOOM, duration: 800});
+            }
+            return;
+        }
+
         previousFixRef.current = latestFixRef.current;
         latestFixRef.current = {lngLat, heading: position.heading, at: performance.now()};
+
+        if (markerRef.current && !markerRef.current.getElement().isConnected) {
+            markerRef.current.setLngLat(lngLat).addTo(map);
+        }
 
         if (!markerRef.current) {
             const element = document.createElement("div");
             element.style.width = "28px";
             element.style.height = "28px";
-            // A flat SVG reads as a decal on the imagery without this; the
-            // drop shadow is what makes it look like it's sitting above the map.
             element.style.filter = "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6))";
             element.style.color = "var(--color-blue-60)";
 
@@ -429,13 +372,10 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
 
         iconRootRef.current?.render(<VehicleMarkerIcon kind={vehicleKind} roll={roll} pitch={pitch}/>);
 
-        if (!hasCenteredRef.current) {
-            // First fix ever: worth an animated flight in from the world view,
-            // and worth taking over the camera for even if the operator hasn't
-            // asked to follow yet — there is nothing else on screen to look at.
-            // There's no previous fix to interpolate from either, so the tick
-            // loop below just places the marker here directly.
-            hasCenteredRef.current = true;
+        if (centeredOnRef.current !== "fix") {
+            // First real fix: fly in, even if not following, since there's nothing else to look
+            // at.
+            centeredOnRef.current = "fix";
             setFollowingNow(true);
             recenteringRef.current = true;
             map.once("moveend", () => {
@@ -445,12 +385,7 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
         }
     }, [position, vehicleKind]);
 
-    // Glides the marker (and, while following, the camera) between the last
-    // two fixes on its own animation-frame clock, rather than hopping to each
-    // new one the instant it arrives. Runs continuously, independent of how
-    // often `position` actually changes — telemetry arrives in bursts at
-    // whatever rate the link allows, and this is what turns that into motion
-    // smooth enough to watch.
+    // Interpolates on its own clock because telemetry arrives in bursts.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return;
@@ -478,9 +413,8 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
 
                 if (followingRef.current && !recenteringRef.current) {
                     const target = autoZoomTarget(autoZoomModeRef.current, groundspeedRef.current, altitudeRef.current);
-                    // Built conditionally rather than `{center, zoom: undefined}` —
-                    // MapLibre checks `"zoom" in options`, so an explicit
-                    // `undefined` key would still be seen as "zoom requested".
+                    // MapLibre checks `"zoom" in options`, so an explicit `undefined` counts as
+                    // a request.
                     if (target === null) {
                         map.jumpTo({center: lngLat});
                     } else {
@@ -497,7 +431,10 @@ export default function MapView({position, vehicleKind, airspace}: MapViewProps)
     }, [mapRef]);
 
     const recenter = () => {
-        setFollowingNow(true);
+        // No marker at a stand-in, so there's nothing to follow.
+        if (position?.source === "gps" || position === null) {
+            setFollowingNow(true);
+        }
         const map = mapRef.current;
         if (map && position) {
             recenteringRef.current = true;

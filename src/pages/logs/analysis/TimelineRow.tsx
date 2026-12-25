@@ -7,14 +7,10 @@ import {SeriesResponse} from "@/lib/logs/analysis.ts";
 import Splitter from "@/components/Splitter.tsx";
 import {cssVar, drawLine, drawPlayhead, drawState, prepareCanvas, rowColorToken} from "./draw.ts";
 
-/** Nearest-*prior*-sample lookup rather than interpolation — a log is a
- * sequence of discrete records, and showing the exact logged value held at
- * the playhead is more honest than interpolating one that was never
- * actually recorded. Returns `undefined` outside `[times[0], times[last]]`
- * — before the first record or after the last, there's no data to report,
- * matching the gray "unknown" fill `drawLine`/`drawState` draw for the
- * same stretch rather than confidently printing a boundary value the
- * chart itself is showing as unconfirmed. */
+/**
+ * Last sample at or before `timeUs`, not interpolated: only logged values are shown.
+ * `undefined` outside the recorded range.
+ */
 function valueAt(times: number[], values: number[], timeUs: number): number | undefined {
     if (times.length === 0 || timeUs < times[0] || timeUs > times[times.length - 1]) {
         return undefined;
@@ -31,9 +27,7 @@ function valueAt(times: number[], values: number[], timeUs: number): number | un
 
 interface TimelineRowProps {
     row: AnalysisRow;
-    /** Response for this row's whole message type — several rows can share
-     * one (e.g. two `RCIN` channels), so this isn't scoped to `row.field`
-     * until render time. */
+    /** For the whole message type, which several rows can share. */
     series: SeriesResponse | undefined;
     colorIndex: number;
     startUs: number;
@@ -44,13 +38,7 @@ interface TimelineRowProps {
     onResize: (deltaPx: number) => void;
 }
 
-/**
- * One timeline row. Draggable (via `@dnd-kit/sortable` — see
- * `LogAnalysisPage`'s `DndContext`) by its handle only, so grabbing
- * anywhere else in the row — the eye/trash buttons, the canvas itself —
- * doesn't start a reorder. Resizable via `Splitter`, the same handle
- * component the dock workspace uses for panel resizing.
- */
+/** Draggable by its handle only. */
 export default function TimelineRow({row, series, colorIndex, startUs, endUs, playheadUs, onToggle, onRemove, onResize}: TimelineRowProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const times = series?.timeUs ?? [];
@@ -60,8 +48,7 @@ export default function TimelineRow({row, series, colorIndex, startUs, endUs, pl
     const sortableStyle = {
         transform: CSS.Translate.toString(transform),
         transition,
-        // `zIndex` only takes effect inside a positioning context — without
-        // `relative` here it would silently do nothing while dragging.
+        // `zIndex` needs a positioned element.
         position: isDragging ? ("relative" as const) : undefined,
         zIndex: isDragging ? 1 : undefined,
     };
@@ -95,10 +82,7 @@ export default function TimelineRow({row, series, colorIndex, startUs, endUs, pl
         }
 
         drawPlayhead(ctx, scale, height, playheadUs, cssVar(canvas, "--color-border-strong", "#6f6f6f"));
-        // `row.height` isn't read directly here, but the canvas's own
-        // clientHeight depends on it — redrawing when it changes keeps the
-        // chart filling the resized row instead of the stale pre-resize
-        // height until something else happens to trigger a redraw.
+        // `row.height` isn't read here, but the canvas must redraw when it changes.
     }, [row.kind, row.visible, row.height, times, values, colorIndex, startUs, endUs, playheadUs]);
 
     if (!row.visible) {
@@ -138,9 +122,7 @@ export default function TimelineRow({row, series, colorIndex, startUs, endUs, pl
 
     return (
         <div ref={setNodeRef} style={sortableStyle} className="flex flex-col bg-background">
-            {/* No `border-b` here — the `Splitter` right below already draws
-                the one line between rows; adding this row's own would stack
-                a second line right on top of it. */}
+            {/* No `border-b`: the `Splitter` below already draws the line. */}
             <div className="flex" style={{height: row.height}}>
                 <div className="flex w-40 shrink-0 items-stretch gap-1 border-r border-border-subtle px-1 py-1">
                     <button

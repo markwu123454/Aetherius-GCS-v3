@@ -20,10 +20,10 @@ function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-/** The chosen folder is a native OS path (backslash on Windows); relative
- * tree paths are always forward-slash. Joined here rather than by a Rust
- * round-trip, since it's only needed for clipboard/reveal actions, not
- * anything that touches the filesystem itself. */
+/**
+ * `folder` is a native path (backslashes on Windows); tree paths use forward slashes. Only for
+ * clipboard and reveal.
+ */
 function absolutePath(folder: string, relative: string): string {
     if (!relative) return folder;
     const sep = folder.includes("\\") ? "\\" : "/";
@@ -36,8 +36,7 @@ function fileIcon(name: string) {
     return DocumentBlank;
 }
 
-/** "name.ext" -> "name copy.ext", incrementing until a free name is found
- * in `dir`. Same scheme as the live Scripting page's `FileTree.tsx`. */
+/** "name.ext" -> "name copy.ext", "name copy 2.ext", ... */
 function nextDuplicateName(tree: SdCardTree, dir: string, name: string): string {
     const dot = name.lastIndexOf(".");
     const base = dot > 0 ? name.slice(0, dot) : name;
@@ -288,18 +287,10 @@ interface SdCardFileTreeProps {
     selectedPath: string | null;
     dirty: boolean;
     onOpenFile: (path: string) => void;
-    /** Fired for a file/folder that just got deleted or renamed — lets the
-     * editor forget any content it had open under that path. */
+    /** Lets the editor forget any content open under that path. */
     onPathRemoved: (path: string, isDir: boolean) => void;
 }
 
-/**
- * A single tree rooted at the chosen SD card folder — the same visual
- * language as the live Scripting page's `FileTree.tsx` (icons, inline
- * rename/create, right-click menu), trimmed to one root and no
- * drag-and-drop: there's nothing to drag a script to or from here, just
- * one folder to browse, create in, rename, and delete within.
- */
 export default function SdCardFileTree({folder, tree, selectedPath, dirty, onOpenFile, onPathRemoved}: SdCardFileTreeProps) {
     const [menu, setMenu] = useState<(ContextMenuPosition & {items: MenuItem[]}) | null>(null);
     const [creating, setCreating] = useState<{dir: string; kind: CreateKind} | null>(null);

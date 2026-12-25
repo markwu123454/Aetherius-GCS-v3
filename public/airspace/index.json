@@ -1,5 +1,5 @@
 {
-  "cycle": "2026-07-09",
+  "cycle": "2026-11-26",
   "format": "aetherius-airspace/1",
   "classes": {
     "b": {
@@ -17,13 +17,13 @@
     "d": {
       "file": "class-d.json",
       "features": 578,
-      "bytes": 756447,
+      "bytes": 754743,
       "worstDeviationM": 0.499
     },
     "e": {
       "file": "class-e.json",
-      "features": 4327,
-      "bytes": 15058949,
+      "features": 4334,
+      "bytes": 15085983,
       "worstDeviationM": 0.5
     }
   }

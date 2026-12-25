@@ -1,10 +1,9 @@
-/** One rally point being edited — `id` is a frontend-only React key, same
- * role as `FenceVertex.id` in `geofence/fence.ts`. */
+/** `id` is a frontend-only React key. */
 export interface RallyPointDraft {
     id: number;
     lat: number;
     lon: number;
-    /** Meters, relative to home — matches what the backend uploads/downloads. */
+    /** Meters, relative to home. */
     alt: number;
 }
 

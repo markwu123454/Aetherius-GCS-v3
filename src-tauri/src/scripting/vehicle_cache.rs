@@ -170,16 +170,14 @@ pub fn absolute_vehicle_path(app: AppHandle, path: String) -> Result<String, Str
     Ok(resolve_vehicle_cache_path(&app, &path)?.to_string_lossy().to_string())
 }
 
-// Live operations for the CLI's control server (`cli/`), which works on the
-// vehicle directly rather than on the Scripting page's cached copy — but
-// keeps that cache in step so the page doesn't show stale files.
+// For the CLI, which works on the vehicle directly but keeps the Scripting page's cached copy
+// in step.
 
-/// Lists a folder under `APM/scripts` on the vehicle, with file sizes.
 pub(crate) async fn cli_list(app: &AppHandle, dir: &str) -> Result<Vec<VehicleEntry>, String> {
     with_ftp_lock(app, list_vehicle_dir_inner(app, dir.to_string())).await
 }
 
-/// Reads a file under `APM/scripts`, or `None` if there isn't one.
+/// `None` if there isn't one.
 pub(crate) async fn cli_read(app: &AppHandle, path: &str) -> Result<Option<Vec<u8>>, String> {
     validate_relative_path(path)?;
     with_ftp_lock(app, async {
@@ -189,7 +187,7 @@ pub(crate) async fn cli_read(app: &AppHandle, path: &str) -> Result<Option<Vec<u
     .await
 }
 
-/// Writes a file under `APM/scripts`, creating the folder if needed.
+/// Creates the folder if needed.
 pub(crate) async fn cli_write(app: &AppHandle, path: &str, bytes: Vec<u8>) -> Result<(), String> {
     validate_relative_path(path)?;
     let cached = bytes.clone();
@@ -208,7 +206,6 @@ pub(crate) async fn cli_write(app: &AppHandle, path: &str, bytes: Vec<u8>) -> Re
     Ok(())
 }
 
-/// Deletes a file under `APM/scripts`.
 pub(crate) async fn cli_delete(app: &AppHandle, path: &str) -> Result<(), String> {
     with_ftp_lock(app, delete_vehicle_inner(app, path.to_string(), false)).await?;
     if let Ok(cache_path) = resolve_vehicle_cache_path(app, path) {

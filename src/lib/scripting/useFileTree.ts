@@ -21,13 +21,12 @@ function message(error: unknown): string {
 
 export interface FileTree {
     nodes: Map<string, TreeNode>;
-    /** Expands a folder, fetching its children on first expand; collapses it
-     * if already open. Both roots load their top level on their own (see
-     * below), so this only ever fires for a folder someone actually opened. */
+    /** Fetches children on first expand. */
     toggle: (root: Root, path: string) => void;
-    /** Re-fetches a folder's children in place — call after anything that
-     * changes what's in it (create/delete/rename/move) so the tree reflects
-     * the result without collapsing or losing the rest of the tree's state. */
+    /**
+     * Call after anything that changes the folder's contents; keeps the rest of the tree's
+     * state.
+     */
     refresh: (root: Root, path: string) => void;
 }
 
@@ -75,17 +74,10 @@ function clearVehicleNodes(): void {
     });
 }
 
-// Local loads once at module load — it's a local disk read with nothing to
-// wait on, and doesn't depend on a vehicle connection.
 void load("local", "");
 
-// Reacts to the vehicle scripts mirror's own ready/not-ready edge (see
-// `useVehicleScriptSync`) rather than raw connection status — the vehicle
-// side of this tree isn't safe to list until that mirror has actually
-// synced. Subscribed once, at module load, so the tree is already populated
-// by the time the Scripting page is opened rather than starting fresh every
-// visit; vehicle nodes are dropped entirely when the mirror goes away rather
-// than left showing a listing from whatever was last plugged in.
+// Follows the mirror's `ready`, not the connection, since the vehicle side can't be listed
+// until it has synced. Vehicle nodes are dropped when the mirror goes away.
 let wasReady = false;
 subscribeVehicleScriptSync(() => {
     const ready = getVehicleScriptSync().ready;
@@ -99,10 +91,8 @@ subscribeVehicleScriptSync(() => {
 });
 
 /**
- * Two independent lazy trees sharing one node map, keyed by `root:path` — a
- * persistent module-scope store (see `store.ts`) rather than per-component
- * state, so the tree is already populated whether or not the Scripting page
- * happened to be open when the vehicle connected.
+ * Two lazy trees in one node map, keyed by `root:path`. A module store, so it's populated
+ * before the page opens.
  */
 export function useFileTree(): FileTree {
     const nodes = useSyncExternalStore(treeStore.subscribe, treeStore.getSnapshot);

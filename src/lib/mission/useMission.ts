@@ -20,13 +20,10 @@ export interface MissionApi {
     upload: () => Promise<void>;
     uploading: boolean;
     uploadError: string | null;
-    /** Pulls the mission stored on the vehicle and replaces the draft with
-     * it. Resolves once `downloadWarning` (if any) has been set. */
     download: () => Promise<void>;
     downloading: boolean;
     downloadError: string | null;
-    /** Set after a download that dropped one or more unrecognized mission
-     * items — not an error, just an incomplete round trip worth flagging. */
+    /** Set when a download dropped unrecognized items. */
     downloadWarning: string | null;
     start: () => Promise<void>;
     starting: boolean;
@@ -37,29 +34,21 @@ function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-// Module-level rather than per-hook: `useMission` is only ever called once
-// (in `App.tsx`), but a plain counter is simpler than pulling in a uuid
-// dependency for ids that only need to be unique within one session.
 let nextId = 1;
 
-/** Updated on successful upload so the MissionPanel can show WP progress
- * without prop-threading the draft through the panel registration chain. */
 const uploadedCountStore = createStore<number>(0);
 
 export function useUploadedMissionCount(): number {
     return useSyncExternalStore(uploadedCountStore.subscribe, uploadedCountStore.getSnapshot);
 }
 
-/** The actual uploaded waypoints — set alongside uploadedCountStore on a
- * successful upload so MapView can render the route without prop-threading. */
 const uploadedWaypointsStore = createStore<Waypoint[]>([]);
 
 export function useUploadedWaypoints(): Waypoint[] {
     return useSyncExternalStore(uploadedWaypointsStore.subscribe, uploadedWaypointsStore.getSnapshot);
 }
 
-// Uploaded mission state belongs to the connection — reset it when the link
-// drops so a reconnect to a different vehicle doesn't show stale WP data.
+// So another vehicle doesn't show stale waypoint data.
 listen<ConnectionStatus>("link-status", (event) => {
     const status = event.payload;
     if (status !== "connected" && status !== "connecting" && status !== "losing") {
@@ -69,12 +58,8 @@ listen<ConnectionStatus>("link-status", (event) => {
 }).catch(() => {});
 
 /**
- * The mission draft itself: no backend persistence, no Load/Save — closing
- * the page (or an accidental back-button press) discards it, which is
- * expected for v1, not an oversight. Called once in `App.tsx` and handed to
- * both `MissionPage` (the editor) and `TopBar` (the "Upload to Vehicle" menu
- * item), since the two are siblings and page-local state would be
- * unreachable from the menu.
+ * Deliberately not persisted. Called once in `App.tsx` because both `MissionPage` and `TopBar`
+ * need the draft.
  */
 export function useMission(): MissionApi {
     const [waypoints, setWaypoints] = useState<Waypoint[]>([]);

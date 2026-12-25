@@ -33,7 +33,6 @@ interface MotorsSetupPanelProps {
     firmware: VehicleFirmware;
 }
 
-/** Everything a row needs to read, write and describe a param. */
 export interface ParamContext {
     live: Map<string, LiveParamEntry>;
     onSet: (name: string, value: number) => Promise<number>;
@@ -48,13 +47,13 @@ function liveValue(ctx: ParamContext, name: string, fallback: number): number {
     return ctx.live.get(name)?.value ?? fallback;
 }
 
-/** pdef's `PWM` unit reads as the microseconds it is. */
+/** pdef's `PWM` unit is microseconds. */
 function unitLabel(def: ParamDef | undefined): string {
     if (!def?.units) return "";
     return def.units === "PWM" ? "µs" : def.units;
 }
 
-/** Decimal places implied by the param's own increment, else `fallback`. */
+/** From the param's own increment, else `fallback`. */
 function decimalsFor(def: ParamDef | undefined, fallback: number): number {
     if (!def?.increment || def.increment >= 1) return def?.increment ? 0 : fallback;
     return Math.min(4, Math.max(0, -Math.floor(Math.log10(def.increment) + 1e-9)));
@@ -92,14 +91,13 @@ export function useParamWrite(ctx: ParamContext) {
 export interface RowSpec {
     name: string;
     label: string;
-    /** Used when the param sheet gives no increment to infer it from. */
+    /** For params without a documented increment. */
     decimals?: number;
     /** A value the firmware will refuse to arm with. */
     warning?: string | null;
 }
 
-/** One param as a select (when pdef names its values) or a number input,
- * committed on change / blur. */
+/** A select when pdef names its values, else a number input. */
 export function ParamRow({ctx, spec}: {ctx: ParamContext; spec: RowSpec}) {
     const entry = ctx.live.get(spec.name);
     const def = ctx.defs.get(spec.name);
@@ -115,9 +113,7 @@ export function ParamRow({ctx, spec}: {ctx: ParamContext; spec: RowSpec}) {
 
     if (!entry) return null;
 
-    // Only a draft that differs from what's displayed is a change — blurring
-    // an untouched field must not round a learned value (e.g. hover) to the
-    // displayed precision and write it back.
+    // Commits only a changed draft, so blurring can't write back a rounded value.
     const commit = () => {
         setEditing(false);
         const num = Number(draft.trim());
@@ -126,8 +122,7 @@ export function ParamRow({ctx, spec}: {ctx: ParamContext; spec: RowSpec}) {
     };
 
     const value = Math.round(entry.value);
-    // A float param's pdef values are presets (SPIN_MIN's Low/Default/High),
-    // not the only legal values — a select would round 0.01 to "Low".
+    // A float param's pdef values are only presets; a select would round 0.01 to "Low".
     const options = entry.paramType.startsWith("REAL") ? undefined : def?.values;
 
     return (
@@ -218,15 +213,13 @@ function Segmented<T extends string>({value, options, onChange}: {value: T; opti
     );
 }
 
-// ── Per-output rows ────────────────────────────────────────────────────────
-
 interface OutputRowProps {
     ctx: ParamContext;
     output: MotorOutput;
     range: [number, number];
-    /** Show Min/Trim/Max/Rev columns — at least one output uses them. */
+    /** At least one output uses Min/Trim/Max/Rev. */
     servoColumns: boolean;
-    /** Show the DShot spin-direction column. */
+    /** DShot only. */
     spinColumn: boolean;
 }
 
@@ -325,7 +318,7 @@ function outputRange(ctx: ParamContext, channel: number): ServoRange {
     };
 }
 
-/** Picks which output's own range the chart draws, when outputs differ. */
+/** For when the outputs' ranges differ. */
 function OutputPicker({outputs, value, onChange}: {outputs: MotorOutput[]; value: number; onChange: (channel: number) => void}) {
     return (
         <select
@@ -340,11 +333,8 @@ function OutputPicker({outputs, value, onChange}: {outputs: MotorOutput[]; value
     );
 }
 
-// ── Multirotor motors (MOT_ / Q_M_) ────────────────────────────────────────
-
 type CurveInput = "stick" | "thrust";
 
-/** The RC input channel number `RCMAP_THROTTLE` points at. */
 function throttleChannel(ctx: ParamContext): number {
     return Math.round(liveValue(ctx, "RCMAP_THROTTLE", 3));
 }
@@ -359,13 +349,10 @@ function rcThrottle(ctx: ParamContext): RcThrottle {
 }
 
 /**
- * The motor mixer's whole output path in one place: thrust → actuator via
- * `THST_EXPO` and the spin points, actuator → PWM via `PWM_MIN/MAX` (fixed
- * 1000–2000 for DShot and PWMRange/PWMAngle), and — for the Stick view — the
- * pilot's stick → thrust curve that puts mid stick on hover in Stabilize
- * (QStabilize on a QuadPlane). Thrust is what every other mode commands.
- * Under PWMRange/PWMAngle the 1000–2000 command then goes through each
- * output's own SERVOx range, so the chart draws one output at a time.
+ * Thrust → actuator via `THST_EXPO` and the spin points, then → PWM via `PWM_MIN/MAX` (fixed
+ * 1000–2000 for DShot and PWMRange/PWMAngle). The Stick view adds the Stabilize curve that puts
+ * mid stick on hover. Under PWMRange/PWMAngle each output's SERVOx range also applies, so one
+ * output is drawn at a time.
  */
 function MultirotorBlock({ctx, config, outputs, servoRange}: {ctx: ParamContext; config: MultirotorConfig; outputs: MotorOutput[]; servoRange: [number, number]}) {
     const [input, setInput] = useState<CurveInput>("stick");
@@ -524,10 +511,7 @@ function MultirotorBlock({ctx, config, outputs, servoRange}: {ctx: ParamContext;
     );
 }
 
-// ── Plane fixed-wing throttle ──────────────────────────────────────────────
-
-/** The range ArduPilot actually uses for a throttle output: its own SERVOx
- * params, or 1000–2000 (trim 1500 if 3D) once it's DShot. */
+/** The output's SERVOx params, or 1000–2000 (trim 1500 if 3D) for DShot. */
 function throttleRange(ctx: ParamContext, output: MotorOutput): ServoRange {
     const range = outputRange(ctx, output.channel);
     if (!output.digital) return range;
@@ -536,10 +520,8 @@ function throttleRange(ctx: ParamContext, output: MotorOutput): ServoRange {
 }
 
 /**
- * Plane's forward throttle has no motor curve: the throttle percentage maps
- * straight onto the output's own MIN/MAX (around TRIM once `THR_MIN` is
- * negative). Manual passes the stick through; every other mode clamps it to
- * `THR_MIN`/`THR_MAX`, drawn as the reference lines.
+ * Plane throttle maps straight onto MIN/MAX, around TRIM once `THR_MIN` is negative. Manual
+ * passes the stick through; other modes clamp to `THR_MIN`/`THR_MAX`, the reference lines.
  */
 function ThrottleBlock({ctx, outputs, servoRange}: {ctx: ParamContext; outputs: MotorOutput[]; servoRange: [number, number]}) {
     const [selected, setSelected] = useState<number | null>(null);
@@ -611,16 +593,7 @@ function ThrottleBlock({ctx, outputs, servoRange}: {ctx: ParamContext; outputs: 
     );
 }
 
-// ── Panel ──────────────────────────────────────────────────────────────────
-
-/**
- * Motor setup, the counterpart to Servo setup's output list: the params that
- * actually set a motor's output range, with a curve of the PWM the firmware
- * will send for each input. Copter shows its `MOT_` motors; Plane shows
- * fixed-wing throttle, plus a QuadPlane's `Q_M_` lift motors when
- * `Q_ENABLE` is on. Output Min/Trim/Max/Rev appear here only where the
- * firmware reads them for that output — see motorOutputs.ts.
- */
+/** Output Min/Trim/Max/Rev appear only where the firmware reads them; see motorOutputs.ts. */
 export default function MotorsSetupPanel({live, onSet, firmware}: MotorsSetupPanelProps) {
     const reboot = useReboot();
     const sheetState = useParamSheet(firmware);

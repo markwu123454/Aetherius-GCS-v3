@@ -41,13 +41,8 @@ const FIELDS: Record<FeedbackKind, FieldSpec[]> = {
 };
 
 /**
- * "Report a bug" / "Request a feature" — the one dialog both the Help menu
- * and the About page open (see `openFeedback`). The app can't file an issue
- * itself (that needs the operator's own GitHub login), so this does the part
- * people find hard: it asks the right questions, fills in the details nobody
- * thinks to include, and opens GitHub with the matching issue form already
- * filled, leaving only sign in and Submit. "Copy report" covers anyone
- * without a GitHub account.
+ * Filing needs the operator's GitHub login, so this opens a prefilled issue form instead. "Copy
+ * report" is for anyone without an account.
  */
 export default function FeedbackDialog() {
     const {kind, draft} = useFeedbackDialog();
@@ -107,9 +102,8 @@ export default function FeedbackDialog() {
             return;
         }
         if (truncated) {
-            // Too long for a link: the full text goes to the clipboard to
-            // paste over the cut version on GitHub. Keep the dialog open so
-            // they can see that.
+            // Too long for a link: the full text goes to the clipboard, and the dialog stays
+            // open to say so.
             await navigator.clipboard.writeText(reportMarkdown(kind, draft, environment)).catch(() => {});
             setNotice({
                 tone: "warn",

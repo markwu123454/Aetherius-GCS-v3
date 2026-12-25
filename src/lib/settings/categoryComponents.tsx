@@ -36,9 +36,6 @@ function clampedInt(value: number, min: number, max: number): number {
     return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-/** One row of the Units section — a labeled radiogroup over a unit list
- * from `lib/units/*.ts`, shared by speed/altitude/distance since all three
- * are "pick one of these unit defs" with the same shape. */
 function UnitRow<T extends string>({
     name,
     label,
@@ -257,9 +254,7 @@ function bytesToMb(bytes: number): string {
 
 type SizeUnit = "mb" | "gb";
 
-/** The max-size input, kept as its own component only because it needs its
- * own local `unit` state — the setting itself always stores megabytes, this
- * is purely a display/entry convenience layered on top. */
+/** `unit` is only for display; the setting is always in megabytes. */
 function MapCacheSizeInput({settings}: {settings: SettingsApi}) {
     const [unit, setUnit] = useState<SizeUnit>("mb");
     const disabled = settings.mapCacheMode === "off";
@@ -296,9 +291,6 @@ function MapCacheSizeInput({settings}: {settings: SettingsApi}) {
     );
 }
 
-/** The cache's current on-disk size and a Clear button — kept as its own
- * component since the size is fetched async and isn't part of `Settings`
- * itself (it's disk state, not a preference). */
 function MapCacheUsage() {
     const [sizeBytes, setSizeBytes] = useState<number | null>(null);
     const [clearing, setClearing] = useState(false);

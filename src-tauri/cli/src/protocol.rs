@@ -1,23 +1,20 @@
 //! The wire protocol between `aetherius-cli` and the app.
 //!
-//! One TCP connection per command, to `127.0.0.1` on the port the app writes
-//! to its discovery file. Both directions are JSON lines: the CLI sends one
-//! `Request` line first, the app answers with a stream of `Event` lines that
-//! ends with exactly one `end` (or `pending`) event. Long-running commands
-//! (`script push --watch`) keep the connection open and the CLI sends further
-//! `ClientMessage` lines on it.
+//! One TCP connection per command, to `127.0.0.1` on the port in the discovery file, carrying
+//! JSON lines both ways. The CLI sends one `Request`; the app streams `Event`s ending with
+//! exactly one `end` or `pending`. Long-running commands may send further `ClientMessage`s.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Bumped whenever a request or event changes shape. The app refuses a CLI
-/// speaking a different protocol with `version_mismatch`.
+/// Bump whenever a request or event changes shape; a mismatch is refused with
+/// `version_mismatch`.
 pub const PROTOCOL: u32 = 1;
 
-/// The app's Tauri identifier — the name of its folder under `%APPDATA%`.
+/// The app's Tauri identifier, which names its `%APPDATA%` folder.
 pub const APP_IDENTIFIER: &str = "com.markw.aetherius-gcs-v3";
 
-/// Written by the app into its data folder while CLI access is on.
+/// Written into the app's data folder while CLI access is on.
 pub const DISCOVERY_FILE: &str = "cli.json";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -30,52 +27,43 @@ pub struct Discovery {
     pub protocol: u32,
 }
 
-/// The first line the CLI sends.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     pub protocol: u32,
     pub token: String,
-    /// The command's catalog name, e.g. `params set`.
+    /// Catalog name, e.g. `params set`.
     pub command: String,
-    /// Parsed arguments, keyed by each argument's `key` in the catalog.
+    /// Keyed by each argument's `key` in the catalog.
     pub args: serde_json::Map<String, Value>,
     /// The command line as typed, for the panel.
     pub argv: String,
-    /// The folder the CLI ran in.
     pub cwd: String,
-    /// The CLI's own process and its parents, nearest first
-    /// (`["aetherius-cli.exe", "pwsh.exe", "claude.exe"]`). A hint for telling
-    /// callers apart in the panel, not an identity.
+    /// The CLI's process and its parents, nearest first. A hint for telling callers apart, not
+    /// an identity.
     pub process: Vec<String>,
-    /// How far the caller's local time is ahead of UTC, so replies can show
-    /// wall-clock times the way the caller would read them.
     pub utc_offset_minutes: i32,
     /// Seconds to wait for approval; `0` waits forever.
     pub timeout_secs: u64,
-    /// Return as soon as the request is waiting for approval, leaving it
-    /// running in the app.
+    /// Return once waiting for approval, leaving the request running in the app.
     pub no_wait: bool,
     pub cli_version: String,
 }
 
-/// Lines the CLI may send after the request, on commands that stay open.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "type")]
 pub enum ClientMessage {
-    /// `script push --watch`: a file changed and should be pushed.
+    /// `script push --watch`: a file changed.
     Push { file: String, content_base64: String },
-    /// The caller wants a streaming command to finish (Ctrl+C).
+    /// Ctrl+C on a streaming command.
     Stop,
 }
 
-/// Every line the app sends.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "event")]
 pub enum Event {
-    /// The request was received and given an id.
     Accepted { request: String },
-    /// The request is waiting for approval, held (paused, or armed), or running.
+    /// Waiting for approval, held (paused, or armed), or running.
     State {
         state: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,11 +71,9 @@ pub enum Event {
     },
     /// Progress of a long step, for stderr.
     Progress { data: Value },
-    /// One item of a streaming command.
     Item { data: Value },
-    /// `--no-wait`: the request is waiting and stays alive in the app.
+    /// `--no-wait`: the request stays alive in the app.
     Pending { request: String },
-    /// The final reply.
     End {
         ok: bool,
         command: String,
@@ -107,8 +93,7 @@ pub struct ErrorBody {
     pub reason: Option<String>,
 }
 
-/// Every error code, its exit code and what it means. The single list
-/// `help errors` prints and the CLI maps exit codes from.
+/// (code, exit code, meaning)
 pub const ERRORS: &[(&str, i32, &str)] = &[
     ("vehicle_error", 1, "the vehicle refused or didn't confirm"),
     ("link_lost", 1, "the link dropped mid-command"),
@@ -131,7 +116,7 @@ pub const ERRORS: &[(&str, i32, &str)] = &[
     ("pending", 9, "--no-wait, and the request is waiting"),
 ];
 
-/// The exit code for an error code; `1` for anything unlisted.
+/// `1` for anything unlisted.
 pub fn exit_code(code: &str) -> i32 {
     ERRORS.iter().find(|(c, _, _)| *c == code).map(|(_, exit, _)| *exit).unwrap_or(1)
 }

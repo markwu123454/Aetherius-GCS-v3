@@ -14,11 +14,8 @@ interface AvailableRowProps {
 }
 
 /**
- * One scanned endpoint. Plain and unrecognizable-by-UID entries (SITL, or a
- * USB device whose serial doesn't look like a chip UID — see
- * `chibios_uid_from_serial`) get just the select button, same as before;
- * only entries with a `candidateUid` can have a saved profile at all, so
- * only those get the rename/auto-connect controls.
+ * Only entries with a `candidateUid` can have a saved profile, so only those get the
+ * rename/auto-connect controls.
  */
 function AvailableRow({entry, board, disabled, onSelect, onRename, onToggleAutoConnect}: AvailableRowProps) {
     const [renaming, setRenaming] = useState(false);
@@ -110,9 +107,7 @@ function AvailableRow({entry, board, disabled, onSelect, onRename, onToggleAutoC
 
 interface ConnectControlProps {
     connection: Connection;
-    /** Disconnecting a flying vehicle is confirmed rather than one click. */
     armed: boolean;
-    /** Operator preference: can be switched off in Settings. */
     confirmDisconnectWhenArmed: boolean;
 }
 
@@ -171,22 +166,14 @@ export default function ConnectControl({connection, armed, confirmDisconnectWhen
 
     const connected = status === "connected";
 
-    // States still holding a transport open. `lost` is deliberately excluded:
-    // there is no longer a socket to tear down, so its action is to reconnect
-    // rather than to disconnect.
+    // Excludes `lost`: there's no socket left, so its action is reconnect.
     const live = connected || status === "connecting" || status === "losing";
-    // Also locked during rebooting — the backend owns reconnect in that state.
+    // The backend owns reconnect while rebooting.
     const settingsLocked = live || status === "disconnecting" || status === "rebooting";
 
     useEffect(() => {
-        // While cleanly disconnected, `useConnection`'s own background scan
-        // loop already keeps `available` fresh continuously (it has to, for
-        // auto-connect to notice a hot-plugged board without this dropdown
-        // being open at all) — nothing to add here. "lost"/"error" aren't
-        // covered by that loop, so this covers them for as long as the
-        // dropdown stays open, same as scanning always used to work here.
-        // Live/tearing-down is skipped either way: scanning would probe a
-        // port that may already be in use by the active connection.
+        // The backend already scans while "disconnected"; this covers "lost" and "error". Never
+        // scan while live, since that could probe the port in use.
         if (!open || settingsLocked || status === "disconnected") {
             return;
         }
@@ -222,7 +209,6 @@ export default function ConnectControl({connection, armed, confirmDisconnectWhen
     const dot = STATUS_DOTS[status];
 
     const handleDisconnect = () => {
-        // The whole point of the guard is that it cannot be clicked through.
         if (confirmDisconnectWhenArmed && armed && !confirmingDisconnect) {
             setConfirmingDisconnect(true);
             return;
@@ -232,15 +218,12 @@ export default function ConnectControl({connection, armed, confirmDisconnectWhen
     };
 
     const handleReboot = async () => {
-        // Same reasoning as disconnect: armed is the one state where this
-        // shouldn't be a single click.
         if (armed && !confirmingReboot) {
             setConfirmingReboot(true);
             return;
         }
         setConfirmingReboot(false);
-        // Armed and confirmed: ArduPilot refuses an armed reboot unless it's
-        // forced, so the confirmation is what sends the override.
+        // ArduPilot refuses an armed reboot unless forced.
         setRebootPending(true);
         try {
             await reboot(armed);

@@ -10,14 +10,8 @@ export interface FencePolygon {
 }
 
 /**
- * A circular inclusion fence, defined by two real points rather than a
- * center + a stored radius: `center` and `edge`. The radius is always
- * `distanceMeters(center, edge)` — derived, never stored — so the edge
- * marker can be dragged to any bearing and just works, instead of always
- * snapping back to some fixed direction. Both are `null` until the user
- * places them (first map click sets `center`, second sets `edge`); either
- * being `null` is the "incomplete, can't upload yet" marker, mirroring how
- * a polygon with fewer than 3 vertices can't upload either.
+ * The radius is always the center-to-edge distance, never stored, so the edge marker can sit at
+ * any bearing. Either is `null` until placed, and an incomplete circle can't be uploaded.
  */
 export interface FenceCircle {
     id: number;
@@ -40,7 +34,6 @@ function toDeg(rad: number): number {
     return (rad * 180) / Math.PI;
 }
 
-/** Great-circle distance between two lat/lon points, in meters. */
 export function distanceMeters(
     a: {lat: number; lon: number},
     b: {lat: number; lon: number},
@@ -53,7 +46,6 @@ export function distanceMeters(
     return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(Math.min(1, h)));
 }
 
-/** Point `distanceM` meters from `origin` along compass bearing `bearingDeg`. */
 export function destinationPoint(
     origin: {lat: number; lon: number},
     bearingDeg: number,
@@ -78,7 +70,7 @@ export function destinationPoint(
     return {lat: toDeg(lat2), lon: toDeg(lon2)};
 }
 
-/** Polygon approximation of a circle, as [lon, lat] pairs, closed (first === last). */
+/** [lon, lat] pairs, closed (first === last). */
 export function circleRingCoords(
     center: {lat: number; lon: number},
     radiusM: number,

@@ -11,9 +11,8 @@ pub fn apply(snapshot: &mut VehicleSnapshot, data: &HEARTBEAT_DATA) {
     snapshot.vehicle_kind = Some(vehicle_kind_of(data.mavtype));
 }
 
-/// Grouped down to what the UI actually draws differently, not the full
-/// MAV_TYPE enum. VTOL variants count as `Plane` — ArduPilot's QuadPlanes
-/// fly like fixed-wing aircraft outside of transition.
+/// Only the kinds the UI draws differently. VTOLs count as `Plane`: QuadPlanes fly like
+/// fixed-wing outside of transition.
 fn vehicle_kind_of(mavtype: MavType) -> VehicleKind {
     match mavtype {
         MavType::MAV_TYPE_FIXED_WING

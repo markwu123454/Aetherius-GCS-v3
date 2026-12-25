@@ -29,8 +29,10 @@ listen<ConnectionStatus>("link-status", (event) => {
     }
 }).catch(() => {});
 
-/** Live PWM output per channel (1-indexed). Empty map until the first
- * SERVO_OUTPUT_RAW arrives; clears when the link goes idle. */
+/**
+ * PWM per channel (1-indexed). Empty until the first SERVO_OUTPUT_RAW; clears when the link
+ * goes idle.
+ */
 export function useServoOutputs(): Map<number, number> {
     return useSyncExternalStore(servoOutputsStore.subscribe, servoOutputsStore.getSnapshot);
 }

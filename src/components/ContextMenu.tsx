@@ -14,20 +14,12 @@ interface ContextMenuProps extends ContextMenuPosition {
 const MENU_WIDTH = 208;
 const ITEM_HEIGHT = 32;
 
-/**
- * A right-click menu, positioned at the cursor rather than anchored to a
- * button — everything else about it (styling, dismissal) matches `AppMenu`'s
- * dropdowns, since this is the same interaction with a different trigger.
- * Clamped to the viewport since, unlike a menu bar, the cursor can land
- * anywhere, including a few pixels from the window's own edge.
- */
+/** Clamped to the viewport, since the cursor can be at the window's edge. */
 export default function ContextMenu({x, y, items, onClose}: ContextMenuProps) {
     const rootRef = useRef<HTMLUListElement>(null);
 
     useEffect(() => {
-        // `pointerdown`, not `click`: a context menu opens on the mouse-down
-        // half of a right-click, so the matching `click`/`contextmenu` on
-        // release would otherwise close it in the same gesture that opened it.
+        // Not `click`: the right-click's own release would close the menu it opened.
         const onOutsidePointerDown = (event: PointerEvent) => {
             if (!rootRef.current?.contains(event.target as Node)) {
                 onClose();

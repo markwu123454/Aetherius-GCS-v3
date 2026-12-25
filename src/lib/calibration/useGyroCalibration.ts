@@ -8,13 +8,8 @@ function message(error: unknown): string {
 }
 
 /**
- * ArduPilot's gyro calibration (`MAV_CMD_PREFLIGHT_CALIBRATION` param1=1) has
- * none of accelerometer calibration's position sequence — it's a single
- * command that holds the link for a few seconds while the vehicle samples
- * gyro bias at rest, then acks accepted or failed. No wizard state machine
- * needed; `sendVehicleCommand`'s promise only resolves once the backend has
- * the real terminal result (see `commands::on_ack`'s handling of the
- * intermediate `MAV_RESULT_IN_PROGRESS` ack ArduPilot sends first).
+ * One command, held for a few seconds while the vehicle samples. The promise resolves only on
+ * the final result.
  */
 export function useGyroCalibration() {
     const [phase, setPhase] = useState<Phase>("idle");

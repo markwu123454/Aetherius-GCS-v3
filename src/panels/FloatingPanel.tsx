@@ -25,8 +25,7 @@ interface FloatingPanelProps {
     onTitlePointerDown: (event: ReactPointerEvent) => void;
     onClose: () => void;
     onResize: (box: Omit<FloatingWindow, "panelId">) => void;
-    /** Non-null while this window should show the "here it is" flash;
-     * changes value on every re-trigger so it restarts even if already showing. */
+    /** Non-null while flashing; a new value restarts the flash. */
     flashToken: number | null;
 }
 
@@ -53,8 +52,7 @@ export default function FloatingPanel({win, onTitlePointerDown, onClose, onResiz
             width = Math.max(MIN_WIDTH, box.width + dx);
         }
         if (edge.includes("w")) {
-            // Clamping width has to hold the right edge still, so derive x from
-            // the clamped width rather than from the raw pointer delta.
+            // From the clamped width, so the right edge stays put.
             width = Math.max(MIN_WIDTH, box.width - dx);
             x = box.x + (box.width - width);
         }

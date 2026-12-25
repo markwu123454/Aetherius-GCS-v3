@@ -1,20 +1,10 @@
-//! ArduPilot's serial bootloader protocol — a Rust port of the `uploader`
-//! and `firmware` classes in ArduPilot's own `Tools/scripts/uploader.py`
-//! (https://github.com/ArduPilot/ardupilot/blob/master/Tools/scripts/uploader.py).
+//! ArduPilot's serial bootloader protocol, ported from
+//! https://github.com/ArduPilot/ardupilot/blob/master/Tools/scripts/uploader.py
 //!
-//! Deliberately narrower than the Python original:
-//! - Only bootloader protocol revision 3+ is supported (CRC-based verify).
-//!   Revision 2 (raw read-back verify) predates any board still shipping
-//!   today; an older bootloader is rejected with `UnsupportedBootloaderRevision`
-//!   rather than silently guessing at compatibility.
-//! - External flash (`extf_image`, used for QSPI-equipped boards' scripting/
-//!   logging partitions, not the flight firmware itself) isn't handled — an
-//!   `.apj` that declares one is rejected with `ExternalFlashUnsupported`
-//!   rather than doing a partial flash.
-//! - OTP/chip-ID/board-name diagnostics (`--identify` in the Python tool)
-//!   aren't ported — informational only, never used by a normal upload.
-//! - `boot_delay` and the `compatible_IDs` cross-board-ID allowance aren't
-//!   ported — narrow conveniences, not part of the core flash sequence.
+//! Not ported:
+//! - Bootloader revision 2 (raw read-back verify); rejected as unsupported.
+//! - External flash (`extf_image`); rejected rather than partially flashed.
+//! - `--identify` diagnostics, `boot_delay` and `compatible_IDs`.
 
 use std::fmt;
 use std::io::{self, Read};
@@ -24,7 +14,7 @@ use base64::Engine;
 use flate2::read::ZlibDecoder;
 use serde::Deserialize;
 
-// Table transcribed verbatim from `uploader.py`'s `crctab`.
+// Verbatim from `uploader.py`'s `crctab`.
 
 #[rustfmt::skip]
 const CRC_TABLE: [u32; 256] = [
@@ -82,8 +72,7 @@ struct ApjDesc {
 
 #[derive(Clone)]
 pub struct ApjFirmware {
-    /// Decompressed image, padded to a 4-byte boundary with 0xFF because
-    /// `PROG_MULTI` writes whole 32-bit words.
+    /// Padded to 4 bytes with 0xFF: `PROG_MULTI` writes whole 32-bit words.
     pub image: Vec<u8>,
     pub image_size: u64,
     pub board_id: u32,
@@ -91,10 +80,7 @@ pub struct ApjFirmware {
     pub has_external_flash_image: bool,
 }
 
-/// Hard ceiling on a decompressed `.apj` image — the largest boards ArduPilot
-/// ship have 2 MB of flash, so anything near this is corrupt or a zip bomb, and
-/// `read_to_end` on a `ZlibDecoder` would otherwise allocate until the process
-/// dies. (Guard not present in `uploader.py`.)
+/// Guards against corrupt files and zip bombs; the largest ArduPilot boards have 2 MB of flash.
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
 fn decode_apj_image(encoded: &str, field: &str) -> Result<Vec<u8>, UploadError> {
@@ -123,17 +109,15 @@ impl ApjFirmware {
 
         let mut image = decode_apj_image(&desc.image, "image")?;
 
-        // Measured, not merely detected: every real ArduPilot `.apj` carries an
-        // `extf_image` key that decompresses to zero bytes, so keying off its
-        // presence would reject every board there is.
+        // Every real `.apj` has an `extf_image` key that decompresses to zero bytes, so check
+        // the size, not its presence.
         let external_flash_bytes = match desc.extf_image.as_deref() {
             Some(encoded) => decode_apj_image(encoded, "extf_image")?.len(),
             None => 0,
         };
 
-        // Added check (not in `uploader.py`): every downstream size check trusts
-        // the header's `image_size`, so reject a file whose header disagrees with
-        // its decompressed payload rather than erasing a board on a bad number.
+        // Not in `uploader.py`: later size checks trust `image_size`, so don't erase a board on
+        // a wrong one.
         if image.len() as u64 != desc.image_size {
             return Err(UploadError::Apj(format!(
                 "corrupt .apj: header declares image_size={} but the image decompresses to {} bytes",
@@ -155,10 +139,8 @@ impl ApjFirmware {
         })
     }
 
-    /// CRC over the image plus 0xFF padding out to `padlen`, which must be the
-    /// board's *flash size*: after a chip erase the whole region reads 0xFF and
-    /// programming only overwrites the image's bytes, so the board's `GET_CRC`
-    /// covers everything up to flash size, not just what was written.
+    /// `padlen` must be the board's flash size: `GET_CRC` covers all of flash, which reads 0xFF
+    /// past the image.
     pub fn crc(&self, padlen: u32) -> u32 {
         let mut state = crc32(&self.image, 0);
         let mut i = self.image.len() as u32;
@@ -170,17 +152,12 @@ impl ApjFirmware {
     }
 }
 
-// ---------------------------------------------------------------------
-// Transport — abstracts the serial port so the protocol logic can run
-// against a real port or, in tests, a fake bootloader with no hardware.
-// ---------------------------------------------------------------------
+// Abstracts the serial port so tests can use a fake bootloader.
 
 pub trait Transport {
     fn write_all(&mut self, data: &[u8]) -> io::Result<()>;
     fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()>;
-    /// Discards buffered input (pyserial's `flushInput()`) before a sync
-    /// attempt, so a stale half-conversation from an aborted attempt can't be
-    /// mistaken for a real response.
+    /// Keeps a stale reply from an aborted attempt from passing as a real one.
     fn discard_input(&mut self) -> io::Result<()>;
 }
 
@@ -191,10 +168,8 @@ impl SerialTransport {
         Self(port)
     }
 
-    /// Promotes the short scan timeout to the long flash timeout in place,
-    /// rather than closing and re-opening the port — a board with intact
-    /// firmware only holds in its bootloader for a few seconds, so handing that
-    /// window back by re-opening is a real risk.
+    /// Changes the timeout in place: re-opening the port could outlast the few seconds a board
+    /// stays in its bootloader.
     pub fn set_timeout(&mut self, timeout: Duration) -> io::Result<()> {
         self.0.set_timeout(timeout).map_err(|e| io::Error::new(io::ErrorKind::Other, e))
     }
@@ -222,10 +197,8 @@ const EOC: u8 = 0x20;
 const OK: u8 = 0x10;
 const FAILED: u8 = 0x11;
 const INVALID: u8 = 0x13;
-/// rev5+. Reported instead of OK when the silicon revision can't be programmed
-/// reliably (the STM32F4 flash erratum). It arrives where an erase handshake's
-/// OK belongs, so it's handled explicitly rather than mistaken for a silent
-/// board and left to time out.
+/// rev5+: sent in place of OK when the silicon can't be programmed reliably (STM32F4 flash
+/// erratum).
 const BAD_SILICON_REV: u8 = 0x14;
 
 const GET_SYNC: u8 = 0x21;
@@ -242,10 +215,10 @@ const INFO_FLASH_SIZE: u8 = 0x04;
 
 const PROG_MULTI_MAX: usize = 252; // protocol max is 255, must be a multiple of 4
 
-const MIN_SUPPORTED_BL_REV: u32 = 3; // rev 2's raw-read verify isn't ported — see module docs
+const MIN_SUPPORTED_BL_REV: u32 = 3;
 const MAX_KNOWN_BL_REV: u32 = 5;
 
-const ERASE_TIMEOUT: Duration = Duration::from_secs(20); // erase is very slow, give it 20s (uploader.py)
+const ERASE_TIMEOUT: Duration = Duration::from_secs(20); // from uploader.py
 const ERASE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug)]
@@ -363,11 +336,8 @@ impl<'a, T: Transport> Uploader<'a, T> {
         }
     }
 
-    /// Like `get_sync`, but a non-answer (wrong byte, timeout, I/O error) means
-    /// "not synced yet" rather than a hard failure — for polling the bootloader
-    /// until it's ready again (e.g. after an erase). `BAD_SILICON_REV` is the
-    /// exception: a definite "this chip cannot be programmed", so it propagates
-    /// instead of looping to the deadline, as `uploader.py`'s `__trySync` does.
+    /// Failure means "not synced yet", except `BAD_SILICON_REV`, which propagates instead of
+    /// looping to the deadline.
     fn try_sync(&mut self) -> Result<bool, UploadError> {
         match self.recv_byte() {
             Ok(INSYNC) => {}
@@ -404,10 +374,7 @@ impl<'a, T: Transport> Uploader<'a, T> {
         Ok(BoardInfo { bootloader_rev, board_id, flash_size })
     }
 
-    /// No progress callback, deliberately: the bootloader is silent for the
-    /// whole erase (nothing until it answers INSYNC+OK), so there's nothing to
-    /// report. `uploader.py` draws a bar against a hardcoded ~9s guess; we show
-    /// an indeterminate state instead.
+    /// No progress callback: the bootloader is silent for the whole erase.
     fn erase(&mut self) -> Result<(), UploadError> {
         self.transport.write_all(&[CHIP_ERASE, EOC])?;
         let deadline = Instant::now() + ERASE_TIMEOUT;
@@ -415,10 +382,8 @@ impl<'a, T: Transport> Uploader<'a, T> {
             if self.try_sync()? {
                 return Ok(());
             }
-            // Pace the loop: `try_sync` usually blocks on the read timeout, but
-            // a board that vanishes mid-erase (USB dropping out) fails the read
-            // instantly and would otherwise spin a core flat out until the
-            // deadline.
+            // A board that drops off USB fails reads instantly, which would otherwise spin the
+            // loop.
             std::thread::sleep(ERASE_POLL_INTERVAL);
         }
         Err(UploadError::Timeout)
@@ -462,8 +427,8 @@ impl<'a, T: Transport> Uploader<'a, T> {
 
     fn reboot(&mut self, bootloader_rev: u32) -> Result<(), UploadError> {
         self.transport.write_all(&[REBOOT, EOC])?;
-        // rev3+ can report a failure if the first word of flash didn't
-        // take; older bootloaders don't reply to REBOOT at all.
+        // rev3+ can report that the first flash word didn't take; older ones don't reply to
+        // REBOOT.
         if bootloader_rev >= 3 {
             self.get_sync()?;
         }
@@ -471,9 +436,7 @@ impl<'a, T: Transport> Uploader<'a, T> {
     }
 }
 
-/// Flashes `fw` onto a `transport` already sitting in bootloader mode.
-/// `on_progress` fires at the start and end of each stage (`Program` also
-/// per-chunk) — wire it to a Tauri event to drive a progress bar.
+/// `transport` must already be in bootloader mode.
 pub fn upload<T: Transport>(
     transport: &mut T,
     fw: &ApjFirmware,
@@ -493,9 +456,7 @@ pub fn upload<T: Transport>(
     if info.board_id != fw.board_id && !force_board_mismatch {
         return Err(UploadError::BoardMismatch { board_expects: info.board_id, firmware_targets: fw.board_id });
     }
-    // Stricter than `uploader.py`: also check the padded `image.len()`, since
-    // that's what `program()` actually pushes through PROG_MULTI and what would
-    // run off the end of flash — not just the header's `image_size`.
+    // Also check the padded length, which is what `program()` writes.
     let programmed_size = fw.image.len() as u64;
     if fw.image_size.max(programmed_size) > info.flash_size as u64 {
         return Err(UploadError::ImageTooLarge {
@@ -523,11 +484,7 @@ pub fn upload<T: Transport>(
 
 const BOOTLOADER_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Polls `transport` until a bootloader answers or `deadline` passes. Doesn't
-/// try to reboot a running vehicle itself — callers with an active MAVLink link
-/// should trigger `vehicle_command::VehicleCommand::RebootToBootloader` and
-/// disconnect first (a freshly plugged-in board sits in its bootloader for a
-/// few seconds anyway, which an early poll catches).
+/// Doesn't reboot a running vehicle; send `RebootToBootloader` and disconnect first.
 pub fn wait_for_bootloader<T: Transport>(transport: &mut T, deadline: Instant) -> Result<BoardInfo, UploadError> {
     loop {
         if let Ok(info) = Uploader::new(transport).identify() {

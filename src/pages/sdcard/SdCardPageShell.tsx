@@ -3,19 +3,11 @@ import {Folder} from "@carbon/icons-react";
 import {useSdCard} from "@/lib/sdcard/useSdCard.ts";
 
 interface SdCardPageShellProps {
-    /** What this page lists — only used in the empty-state copy ("Choose a
-     * folder to see its scripts."). */
+    /** For the empty state: "Choose a folder to see its scripts." */
     noun: string;
     children: (folder: string) => ReactNode;
 }
 
-/**
- * Shared chrome for the three SD Card pages: a folder-path strip with a way
- * to change it, and a common empty state before any folder has been chosen —
- * so Logs/Parameters/Scripts under SD Card don't each reimplement the same
- * "no folder yet" screen `LogsPage` already has an equivalent for with "no
- * vehicle connected".
- */
 export default function SdCardPageShell({noun, children}: SdCardPageShellProps) {
     const sdCard = useSdCard();
 

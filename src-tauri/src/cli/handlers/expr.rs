@@ -1,5 +1,4 @@
-//! `logs eval` expressions: fields, numbers, `+ - * / ^`, parentheses and a
-//! few functions, evaluated over whole series at once.
+//! `logs eval` expressions, evaluated over whole series at once.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -149,7 +148,7 @@ impl Parser {
     }
 }
 
-/// Every field the expression reads, in order of first appearance.
+/// In order of first appearance.
 pub fn fields(e: &Expr, out: &mut Vec<String>) {
     match e {
         Expr::Field(name) => {
@@ -167,8 +166,7 @@ pub fn fields(e: &Expr, out: &mut Vec<String>) {
     }
 }
 
-/// Evaluates over `n` samples at times `t` (seconds), with each field's
-/// values already lined up on `t`.
+/// `lookup` returns a field's values already lined up on `t` (seconds).
 pub fn eval(e: &Expr, t: &[f64], lookup: &dyn Fn(&str) -> Vec<f64>) -> Result<Vec<f64>, String> {
     let n = t.len();
     Ok(match e {

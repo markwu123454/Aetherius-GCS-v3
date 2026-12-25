@@ -27,10 +27,8 @@ function LogsArea({folder, onAnalyze}: LogsAreaProps) {
     const [listing, setListing] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // `async`/`await` inside `try` rather than a `.then()`/`.catch()`
-    // chain: `listSdcardLogs` throws synchronously (via `requireBackend`)
-    // when called outside the desktop app, and only a `try` around the
-    // call itself — not a `.catch()` attached after it — can catch that.
+    // `listSdcardLogs` throws synchronously outside the desktop app, which `.catch()` would
+    // miss.
     const refresh = async () => {
         setListing(true);
         setError(null);
@@ -43,9 +41,6 @@ function LogsArea({folder, onAnalyze}: LogsAreaProps) {
         }
     };
 
-    // Scans as soon as a folder is picked, same reasoning as the live Logs
-    // page's on-load refresh — an operator shouldn't have to know to click
-    // Refresh before anything shows up.
     useEffect(() => {
         void refresh();
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -103,18 +98,10 @@ function LogsArea({folder, onAnalyze}: LogsAreaProps) {
 }
 
 interface SdCardLogsPageProps {
-    /** Opens Log Analysis for one of these logs' absolute on-disk path.
-     * Unlike the live Logs page, there's no download step first — the file
-     * is already local, so this hands `LogAnalysisPage` the same kind of
-     * path a completed download would have. */
+    /** Absolute path. */
     onAnalyze: (path: string) => void;
 }
 
-/**
- * Lists `.bin` dataflash logs found anywhere under the chosen folder
- * instead of downloading them from a live vehicle over MAVLink (see the
- * live `LogsPage`). Read-only — there's nothing to write back to a log.
- */
 export default function SdCardLogsPage({onAnalyze}: SdCardLogsPageProps) {
     return <SdCardPageShell noun="logs">{(folder) => <LogsArea folder={folder} onAnalyze={onAnalyze}/>}</SdCardPageShell>;
 }

@@ -18,11 +18,11 @@ function deriveMissionState(
     unknown: boolean,
 ): MissionState {
     if (unknown || totalWps === 0) return "no-mission";
-    // WP counter past the end — done regardless of mode or arm state.
+    // WP counter past the end: done regardless of mode or arm state.
     if (currentWp !== null && currentWp >= totalWps) return "complete";
-    // Disarmed while mission was started: the vehicle landed (or aborted).
+    // Disarmed after the mission started: landed or aborted.
     if (!armed && currentWp !== null) return "complete";
-    // Returning home — either manually triggered or because no land WP exists.
+    // Triggered manually, or because there's no land WP.
     if (mode === "RTL") return "rtl";
     if (mode === "AUTO" && currentWp !== null) return "active";
     if (mode === "LOITER" && currentWp !== null) return "paused";
@@ -96,7 +96,7 @@ export default function MissionPanel() {
     const unknown = isLinkIdle(connection.status) || vehicle.updatedAt === 0;
     const missionState = deriveMissionState(vehicle.mode, vehicle.armed, vehicle.currentWp, totalWps, unknown);
 
-    // extra = 2 for plane/multirotor (home + auto-takeoff prepended), 1 for others.
+    // Plane/multirotor uploads prepend home and an auto-takeoff; others only home.
     const extra = (vehicle.vehicleKind === "plane" || vehicle.vehicleKind === "multirotor") ? 2 : 1;
     // 1-based index of the active user waypoint.
     const activeWpUser = vehicle.currentWp !== null ? vehicle.currentWp - (extra - 1) : 0;
@@ -122,7 +122,6 @@ export default function MissionPanel() {
     return (
         <div className="flex h-full flex-col overflow-auto bg-background">
 
-            {/* Status header */}
             <div className={[
                 "flex shrink-0 items-center gap-2 border-b px-2 py-1.5",
                 missionState === "active" ? "border-state-ok/40 bg-state-ok/5" : "border-border-subtle",
@@ -139,7 +138,6 @@ export default function MissionPanel() {
                 )}
             </div>
 
-            {/* Progress bar */}
             {totalWps > 0 && vehicle.currentWp !== null && (
                 <div className="shrink-0 border-b border-border-subtle px-2 py-2">
                     <div className="flex items-center gap-2">
@@ -156,7 +154,6 @@ export default function MissionPanel() {
                 </div>
             )}
 
-            {/* DIST + ETA — the primary numbers while flying a mission */}
             <div className="grid shrink-0 grid-cols-2 border-b border-border-subtle">
                 <div className="flex flex-col items-center justify-center gap-1 border-r border-border-subtle py-5">
                     <span className="font-mono text-heading font-semibold text-text-primary tabular-nums">
@@ -174,7 +171,6 @@ export default function MissionPanel() {
                 </div>
             </div>
 
-            {/* XTE graphical bar */}
             <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle/40 px-2 py-2">
                 <span className="w-7 shrink-0 text-micro text-text-helper uppercase">XTE</span>
                 <div className="relative flex flex-1 items-center" style={{height: "16px"}}>
@@ -198,12 +194,11 @@ export default function MissionPanel() {
                 </span>
             </div>
 
-            {/* Wind */}
             <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle/40 px-2 py-1.5">
                 <span className="w-7 shrink-0 text-micro text-text-helper uppercase">Wind</span>
                 {vehicle.wind ? (
                     <>
-                        {/* ArrowUp rotated to show where wind is going (from° + 180°) */}
+                        {/* Points where the wind is going (from° + 180°) */}
                         <div className="shrink-0 text-text-helper" style={{transform: `rotate(${vehicle.wind.dir + 180}deg)`}}>
                             <ArrowUp size={14}/>
                         </div>
@@ -216,7 +211,6 @@ export default function MissionPanel() {
                 )}
             </div>
 
-            {/* Waypoint list — fills the remaining space with mission progress per WP */}
             {totalWps > 0 ? (
                 <div className="min-h-0 flex-1 overflow-auto">
                     {Array.from({length: totalWps}, (_, i) => {
@@ -257,12 +251,10 @@ export default function MissionPanel() {
                 </div>
             )}
 
-            {/* Error */}
             {cmdError && (
                 <div className="shrink-0 px-2 py-1 text-micro text-state-danger">{cmdError}</div>
             )}
 
-            {/* Controls */}
             <div className="shrink-0 border-t border-border-subtle p-2">
                 <div className="flex gap-1.5">
                     <CtrlButton label="Start"  disabled={totalWps === 0 || missionState === "active"} onClick={() => void runCmd("startMission")}/>

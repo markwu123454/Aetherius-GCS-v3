@@ -5,17 +5,14 @@ description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
-# `cli/` is the `aetherius-cli` binary plus the command catalog and wire
-# protocol the app's control server shares with it.
+# `cli/` is the `aetherius-cli` binary plus the command catalog and wire protocol it shares with
+# the app.
 [workspace]
 members = ["cli"]
 
 [lib]
-# The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
-# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+# `_lib` avoids a name clash with the bin on Windows:
+# https://github.com/rust-lang/cargo/issues/8519
 name = "aetherius_gcs_v3_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
@@ -40,13 +37,16 @@ mavlink = { version = "0.18.0", features = ["dialect-ardupilotmega", "mav2-messa
 flate2 = "1"
 base64 = "0.22"
 reqwest = "0.12"
-# OS name/edition/build for bug reports — reads the real Windows 11 name,
-# which the registry's own ProductName still reports as "Windows 10".
+# Reads the real Windows 11 name; the registry's ProductName still says "Windows 10".
 os_info = { version = "3", default-features = false }
 aetherius-cli = { path = "cli" }
 
+# For `device_location.rs`. Match Tauri's version to avoid building a second copy.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Devices_Geolocation", "Foundation"] }
 
-# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+
+# https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
 lto = true

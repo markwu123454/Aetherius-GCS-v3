@@ -14,8 +14,6 @@ import {
 import {retryFirmwareManifest, useFirmwareManifest} from "@/lib/firmware/useFirmwareManifest.ts";
 import {useFirmwareFlash} from "@/lib/firmware/useFirmwareFlash.ts";
 
-// ── Types ─────────────────────────────────────────────────────────────────────
-
 type UserVehicleType = "plane" | "multirotor" | "helicopter";
 type PrepareState =
     | {status: "idle"}
@@ -24,18 +22,13 @@ type PrepareState =
     | {status: "error"; message: string};
 type StepStatus = "pending" | "active" | "done" | "error";
 
-// ── Constants ─────────────────────────────────────────────────────────────────
-
 const VEHICLE_OPTS: {type: UserVehicleType; label: string; sub: string}[] = [
     {type: "plane", label: "ArduPlane", sub: "Fixed wing"},
     {type: "multirotor", label: "ArduCopter", sub: "Multirotor"},
     {type: "helicopter", label: "ArduCopter", sub: "Helicopter"},
 ];
 
-// ArduPilot's manifest spells these "OFFICIAL"/"BETA"/"RC"/"DEV" (see
-// `mav-firmware-version-type` in flash.rs) — lowercased for comparison here.
-// "stable" was never a value the backend actually sends; matching on it left
-// every "official"-only filter finding nothing.
+// Lowercased from the manifest's "OFFICIAL"/"BETA"/"RC"/"DEV"; there is no "stable".
 const VERSION_ORDER = ["official", "rc", "beta", "dev"];
 const RECONNECT_TIMEOUT_MS = 20_000;
 const RECONNECT_POLL_MS = 1_000;
@@ -52,15 +45,11 @@ const FLASH_STAGE_ORDER = [
     "waitingForBootloader", "identify", "erase", "program", "verify", "reboot", "done", "error",
 ];
 
-// ── Pure helpers ──────────────────────────────────────────────────────────────
-
 function manifestTypeOf(v: UserVehicleType | null): "Copter" | "Plane" {
     return v === "plane" ? "Plane" : "Copter";
 }
 
-/** Name for the firmware currently running, from HEARTBEAT's `vehicleKind` —
- * distinct from `UserVehicleType`, which also splits out helicopter and only
- * exists to pick a manifest entry, not to describe what's already flashed. */
+/** What's currently flashed, from HEARTBEAT, which doesn't tell helicopters apart. */
 function runningFirmwareName(kind: "plane" | "multirotor" | "other" | null): string {
     if (kind === "plane") return "ArduPlane";
     if (kind === "multirotor") return "ArduCopter";
@@ -94,8 +83,6 @@ function serialPortOf(endpoint: string | null): string | null {
 function errMsg(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
-
-// ── UI components ─────────────────────────────────────────────────────────────
 
 function StepDot({status}: {status: StepStatus}) {
     const base = "flex h-5 w-5 shrink-0 items-center justify-center";
@@ -166,9 +153,7 @@ function FlashItem({
                 {done ? (
                     <CheckmarkFilled size={16} className="shrink-0 text-state-ok" />
                 ) : active ? (
-                    // Spins so a step with no other progress signal (erase, in
-                    // particular, sits here silently for several seconds)
-                    // still visibly shows something is happening.
+                    // Spins because erase gives no progress for several seconds.
                     <InProgress size={16} className="shrink-0 animate-spin text-text-primary" />
                 ) : (
                     <RadioButton size={16} className="shrink-0 text-text-disabled" />
@@ -210,16 +195,9 @@ function BoardRow({
     );
 }
 
-// ── Main page ─────────────────────────────────────────────────────────────────
-
 /**
- * Checklist-based firmware flashing flow.
- *
- * Simple mode: connect → pick vehicle type → pick version → download → flash.
- * Board is auto-detected from USB scan; version list is narrowed to what's
- * actually available for that board + vehicle type combination.
- *
- * Advanced mode: raw port picker, full board catalog, force flag.
+ * Simple mode detects the board from the USB scan and narrows versions to it. Advanced mode
+ * adds a raw port picker, the full board catalog and a force flag.
  */
 export default function FirmwarePage() {
     const connection = useConnection();
@@ -228,42 +206,35 @@ export default function FirmwarePage() {
 
     const [advanced, setAdvanced] = useState(false);
 
-    // Step: vehicle type — pre-fill from active MAVLink connection
     const [vehicleType, setVehicleType] = useState<UserVehicleType | null>(() => {
         if (vehicle.vehicleKind === "plane") return "plane";
         if (vehicle.vehicleKind === "multirotor") return "multirotor";
         return null;
     });
 
-    // Both manifests are pre-fetched at module load; hooks can't be conditional.
+    // Both, because hooks can't be conditional.
     const copterManifest = useFirmwareManifest("Copter");
     const planeManifest = useFirmwareManifest("Plane");
     const manifest = vehicleType === "plane" ? planeManifest : copterManifest;
 
     const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
 
-    // Prepare / download state
     const [prepareState, setPrepareState] = useState<PrepareState>({status: "idle"});
     const prepareToken = useRef(0);
     const [preparedOption, setPreparedOption] = useState<FirmwareOption | null>(null);
 
-    // Port scan
     const [ports, setPorts] = useState<ScannedLink[]>([]);
     const [selectedPort, setSelectedPort] = useState<string | null>(null);
 
-    // Advanced extras
     const [advancedBoard, setAdvancedBoard] = useState<FirmwareOption | null>(null);
     const [boardQuery, setBoardQuery] = useState("");
     const [showAllVersions, setShowAllVersions] = useState(false);
     const [force, setForce] = useState(false);
 
-    // Inline flash confirmation
     const [confirmingFlash, setConfirmingFlash] = useState(false);
 
     const [rebooting, setRebooting] = useState(false);
     const [reconnecting, setReconnecting] = useState(false);
-
-    // ── Board scan ────────────────────────────────────────────────────────────
 
     const refreshPorts = useCallback(async () => {
         try {
@@ -290,17 +261,13 @@ export default function FirmwarePage() {
             : null;
     }, [ports]);
 
-    // ── Firmware options ──────────────────────────────────────────────────────
-
-    // Options matching the selected vehicle type + frame (mav type).
     const typeFilteredOptions = useMemo(() => {
         if (!vehicleType || manifest.status !== "ready") return [];
         const mav = mavTypeOf(vehicleType);
         return manifest.options.filter((o) => o.mavType === mav);
     }, [manifest, vehicleType]);
 
-    // In simple mode: narrowed to detected board.
-    // In advanced mode: narrowed to the board the user explicitly picked.
+    // Narrowed to the detected board, or to the one picked in advanced mode.
     const candidateOptions = useMemo(() => {
         if (advanced) {
             if (!advancedBoard) return typeFilteredOptions;
@@ -324,15 +291,13 @@ export default function FirmwarePage() {
         return sortVersionTypes(types);
     }, [candidateOptions]);
 
-    // Auto-select "official" (shown as "Stable") or the first available when
-    // the version list changes.
+    // "official" is shown as "Stable".
     useEffect(() => {
         if (availableVersions.length === 0) return;
         if (selectedVersion && availableVersions.includes(selectedVersion.toLowerCase())) return;
         setSelectedVersion(availableVersions.find((v) => v === "official") ?? availableVersions[0] ?? null);
     }, [availableVersions]);
 
-    // The single option that matches all selections.
     const targetOption = useMemo(() => {
         if (!selectedVersion) return null;
         return (
@@ -340,7 +305,6 @@ export default function FirmwarePage() {
         );
     }, [candidateOptions, selectedVersion]);
 
-    // Reset download when the target changes.
     useEffect(() => {
         prepareToken.current += 1;
         setPrepareState({status: "idle"});
@@ -348,13 +312,10 @@ export default function FirmwarePage() {
         setConfirmingFlash(false);
     }, [targetOption?.url]);
 
-    // Reset version + board when vehicle type changes.
     useEffect(() => {
         setAdvancedBoard(null);
         setSelectedVersion(null);
     }, [vehicleType]);
-
-    // ── Download ──────────────────────────────────────────────────────────────
 
     const handleDownload = async () => {
         if (!targetOption) return;
@@ -371,8 +332,6 @@ export default function FirmwarePage() {
         }
     };
 
-    // ── Reboot to bootloader ──────────────────────────────────────────────────
-
     const connectedPort = serialPortOf(connection.endpoint);
 
     const handleRebootToBootloader = async () => {
@@ -387,8 +346,6 @@ export default function FirmwarePage() {
             setRebooting(false);
         }
     };
-
-    // ── Reconnect after flash ─────────────────────────────────────────────────
 
     const connectRef = useRef(connection.connect);
     connectRef.current = connection.connect;
@@ -428,11 +385,8 @@ export default function FirmwarePage() {
         };
     }, [flash.stage]);
 
-    // ── Derived step states ───────────────────────────────────────────────────
-
     const mavlinkConnected = connection.status === "connected" && connectedPort !== null;
-    // Step 1: a port is selected, or the vehicle is reachable via MAVLink and
-    // can be rebooted into bootloader from step 5.
+    // A selected port, or a MAVLink vehicle that step 5 can reboot into its bootloader.
     const boardReady = selectedPort !== null || mavlinkConnected;
     const vehicleReady = vehicleType !== null;
     const boardPickReady = !advanced || advancedBoard !== null;
@@ -449,8 +403,6 @@ export default function FirmwarePage() {
         if (!flashStarted || flashError) return {done: false, active: false};
         return {done: ci > si, active: ci === si && flash.stage !== "done"};
     }
-
-    // ── Advanced board list ───────────────────────────────────────────────────
 
     const advancedBoardOptions = useMemo(() => {
         if (!vehicleType || manifest.status !== "ready") return [];
@@ -470,11 +422,8 @@ export default function FirmwarePage() {
         return opts;
     }, [manifest, vehicleType, boardQuery, showAllVersions]);
 
-    // ── Render ────────────────────────────────────────────────────────────────
-
     return (
         <div className="flex h-full flex-col">
-            {/* Header */}
             <div className="flex shrink-0 items-center justify-between border-b border-border-subtle px-6 py-4">
                 <h2 className="text-heading text-text-primary">Firmware</h2>
                 <label className="flex cursor-pointer items-center gap-2 text-label text-text-secondary select-none">
@@ -491,7 +440,6 @@ export default function FirmwarePage() {
                 </label>
             </div>
 
-            {/* Current board / firmware info */}
             <div className="flex shrink-0 flex-wrap items-center gap-x-8 gap-y-1 border-b border-border-subtle bg-layer-01 px-6 py-3">
                 <div>
                     <span className="text-micro text-text-helper">Connected board</span>
@@ -521,11 +469,9 @@ export default function FirmwarePage() {
                 )}
             </div>
 
-            {/* Checklist */}
             <div className="min-h-0 flex-1 overflow-auto p-6">
                 <div>
 
-                    {/* ── Step 1: Connect board ── */}
                     <Step
                         title="Connect board"
                         status={boardReady ? "done" : "active"}
@@ -645,7 +591,6 @@ export default function FirmwarePage() {
                         )}
                     </Step>
 
-                    {/* ── Step 2: Select vehicle type ── */}
                     <Step
                         title="Select vehicle type"
                         status={vehicleReady ? "done" : "active"}
@@ -677,7 +622,6 @@ export default function FirmwarePage() {
                         </div>
                     </Step>
 
-                    {/* ── Step 3 (advanced only): Select board ── */}
                     {advanced && (
                         <Step
                             title="Select board"
@@ -754,7 +698,6 @@ export default function FirmwarePage() {
                         </Step>
                     )}
 
-                    {/* ── Step 3/4: Select version ── */}
                     <Step
                         title="Select version"
                         status={
@@ -812,7 +755,6 @@ export default function FirmwarePage() {
                         )}
                     </Step>
 
-                    {/* ── Step 4/5: Download firmware ── */}
                     <Step
                         title="Download firmware"
                         status={
@@ -896,7 +838,6 @@ export default function FirmwarePage() {
                         )}
                     </Step>
 
-                    {/* ── Step 5/6: Reboot & flash ── */}
                     <Step
                         title="Reboot & flash"
                         status={
@@ -958,7 +899,6 @@ export default function FirmwarePage() {
                     >
                         <div className="flex flex-col gap-4">
                             <p className="text-micro text-text-helper">Don't unplug the board while flashing.</p>
-                            {/* Reboot-to-bootloader shortcut when a MAVLink vehicle is active */}
                             {mavlinkConnected && !flashStarted && (
                                 <div className="flex flex-col gap-1">
                                     <button
@@ -974,7 +914,6 @@ export default function FirmwarePage() {
                                 </div>
                             )}
 
-                            {/* Force flag (advanced only) */}
                             {advanced && (
                                 <label className="flex items-center gap-2 text-label text-state-warn select-none">
                                     <input
@@ -987,7 +926,6 @@ export default function FirmwarePage() {
                                 </label>
                             )}
 
-                            {/* Flash button — two-step inline confirm */}
                             {!flashStarted && (
                                 <div className="flex flex-col gap-2">
                                     {!confirmingFlash ? (
@@ -1042,7 +980,6 @@ export default function FirmwarePage() {
                         </div>
                     </Step>
 
-                    {/* ── Final step: board ready ── */}
                     <Step
                         title="Board ready"
                         status={

@@ -1,7 +1,5 @@
-//! ArduPilot's parameter documentation, from the same JSON files the
-//! Parameters page uses (`public/params/*.json`), read through the app's
-//! own bundled assets — or straight from `public/` in a dev build, where
-//! the frontend is served by Vite and nothing is bundled.
+//! ArduPilot's parameter docs, from the bundled `public/params/*.json`, or straight from
+//! `public/` in a dev build, where nothing is bundled.
 
 use std::{
     collections::HashMap,
@@ -72,8 +70,6 @@ fn load(app: &AppHandle, file: &str) -> Option<Docs> {
     Some(Arc::new(docs))
 }
 
-/// The documentation for a plane (`ArduPlane.json`) or anything else
-/// (`ArduCopter.json`). Parsed once per file, on first use.
 pub fn docs(app: &AppHandle, plane: bool) -> Option<Docs> {
     static CACHE: OnceLock<Mutex<HashMap<&'static str, Docs>>> = OnceLock::new();
     let file = if plane { "ArduPlane.json" } else { "ArduCopter.json" };

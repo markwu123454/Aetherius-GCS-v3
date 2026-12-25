@@ -28,10 +28,7 @@ use crate::params;
 
 const LOSING_AFTER: Duration = Duration::from_millis(2_500);
 const SCAN_PROBE_TIMEOUT: Duration = Duration::from_millis(250);
-/// How long `open_connection` will wait for a TCP peer to answer. The OS's
-/// own limit is the alternative, and on Windows that's ~21 seconds of SYN
-/// retries — long enough that an operator who mistyped an address assumes
-/// the app has hung.
+/// Windows' own limit is ~21 seconds of SYN retries, which looks like a hang.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -47,8 +44,7 @@ pub enum LinkStatus {
     Error,
 }
 
-/// Translate our endpoint strings into the scheme the `mavlink` crate expects.
-/// `tcpout` means "connect out to a listening peer", which is what SITL is.
+/// `tcpout` connects out to a listening peer, which is what SITL is.
 fn to_mavlink_address(endpoint: &str) -> String {
     if let Some(rest) = endpoint.strip_prefix("tcp:") {
         format!("tcpout:{rest}")
@@ -59,29 +55,14 @@ fn to_mavlink_address(endpoint: &str) -> String {
     }
 }
 
-/// ArduPilot sends position/attitude/VFR_HUD at its own low idle rate until a
-/// GCS asks for more. `REQUEST_DATA_STREAM` used to be the way to ask, but
-/// it (and the stream-id enum it took) are deprecated in the MAVLink spec in
-/// favor of `MAV_CMD_SET_MESSAGE_INTERVAL` — one COMMAND_LONG per message
-/// type, naming the interval in microseconds. Sent as soon as the vehicle's
-/// target IDs are known from its first HEARTBEAT, and again whenever
-/// heartbeats resume after a silence (see `read_loop`). Only the messages that
-/// need to feel smooth get the telemetry rate; the status messages get a low
-/// fixed rate.
+/// Asks for every message the app needs, once the vehicle's first HEARTBEAT gives its IDs and
+/// again after a silence (see `read_loop`).
 ///
-/// Nothing here can be left to the port's own default rate. Those come from
-/// the port's stream-rate params (`MAVn_*`, `SRn_*` before 4.7), which can be
-/// 0 across the board — a stock Pixhawk6C on Copter 4.7 has every one of them
-/// at 0. Then SYS_STATUS never arrives, and with it prearm, battery and comm
-/// drop; GPS_RAW_INT, EKF_STATUS_REPORT and the rest go silent the same way.
-/// SITL's TCP port has its rates set, which is why this only shows on real
-/// hardware.
-///
-/// SERVO_OUTPUT_RAW gets a fixed 10 Hz: plenty for a bar display and cheap on
-/// a 57600 radio link.
+/// Nothing can be left to the port's default rates (`MAVn_*`, `SRn_*` before 4.7): a stock
+/// Pixhawk6C on Copter 4.7 has them all at 0, unlike SITL.
 fn request_data_streams(app: &AppHandle, target_system: u8, target_component: u8, interval_us: f32) {
     const SERVO_OUTPUT_RAW_INTERVAL_US: f32 = 100_000.0;
-    // Prearm state and GPS fix are read off these, so they need to be prompt.
+    // Prearm state and GPS fix come from these, so they need to be prompt.
     const PRIMARY_STATUS_INTERVAL_US: f32 = 500_000.0;
     const STATUS_INTERVAL_US: f32 = 1_000_000.0;
 
@@ -100,8 +81,7 @@ fn request_data_streams(app: &AppHandle, target_system: u8, target_component: u8
         (42.0, STATUS_INTERVAL_US),             // MISSION_CURRENT
         (62.0, STATUS_INTERVAL_US),             // NAV_CONTROLLER_OUTPUT
         (168.0, STATUS_INTERVAL_US),            // WIND
-        // ArduPilot pushes this once when home is set, which is usually before
-        // the GCS connected. It's only sent while a home exists.
+        // ArduPilot pushes this once when home is set, usually before the GCS connected.
         (242.0, STATUS_INTERVAL_US),            // HOME_POSITION
     ] {
         let _ = commands::send_async(
@@ -113,15 +93,12 @@ fn request_data_streams(app: &AppHandle, target_system: u8, target_component: u8
     }
 }
 
-/// ArduPilot doesn't push AUTOPILOT_VERSION on its own — it has to be asked
-/// for, same as the streams above. Sent alongside them, at the same points;
-/// the reply is routed through `telemetry::apply` like any other
-/// message and lands in the same `vehicle` event the frontend already reads.
+/// ArduPilot only sends AUTOPILOT_VERSION when asked.
 fn request_autopilot_version(app: &AppHandle, target_system: u8, target_component: u8) {
     let _ = commands::send_async(
         app,
         MavCmd::MAV_CMD_REQUEST_MESSAGE,
-        // param1: message id. AUTOPILOT_VERSION = 148.
+        // AUTOPILOT_VERSION
         [148.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         (target_system, target_component),
     );
@@ -133,35 +110,24 @@ pub struct LinkState {
     pub generation: AtomicU64,
     pub status: Mutex<Option<LinkStatus>>,
     pub connection: Mutex<Option<Arc<dyn MavConnection<MavMessage> + Send + Sync>>>,
-    /// The vehicle's (system_id, component_id), learned from the first
-    /// HEARTBEAT after connecting. `None` until then, and cleared on
-    /// disconnect — commands have nobody to address until it's known again.
+    /// (system_id, component_id) from the first HEARTBEAT; `None` until then.
     pub target: Mutex<Option<(u8, u8)>>,
-    /// Milliseconds since UNIX_EPOCH of the last HEARTBEAT, 0 until one arrives.
-    /// Lets the watchdog judge staleness without needing `recv()` to have
-    /// returned recently — a physically unplugged serial port can block
-    /// that call forever.
+    /// Unix milliseconds, 0 until one arrives. Lets the watchdog judge staleness while `recv()`
+    /// blocks forever on an unplugged serial port.
     pub last_heartbeat_ms: AtomicU64,
-    /// The endpoint the current link was opened to — what a reboot
-    /// reconnects to. Kept here rather than asked of the frontend, because
-    /// any page can ask for a reboot, not just the one that connected.
+    /// What a reboot reconnects to. Kept here because any page can ask for a reboot, not just
+    /// the one that connected.
     pub endpoint: Mutex<Option<String>>,
-    /// Set while `reboot_reconnect_loop` owns the link. A transport dying in
-    /// that window is the reboot happening, not a lost link, so `read_loop`
-    /// leaves the status alone and the loop reconnects.
+    /// Set while `reboot_reconnect_loop` owns the link, so `read_loop` doesn't report a dying
+    /// transport as a lost link.
     pub reconnecting: AtomicBool,
-    /// What the last scan found — see the link manager below.
     pub available: Mutex<Vec<ScannedLink>>,
-    /// Boards (their UID, or the bare address when no UID is known) the
-    /// operator disconnected by hand this session, which auto-connect leaves
-    /// alone. Cleared per board by a deliberate connect to it, or by turning
-    /// its auto-connect on; everything clears on restart.
+    /// Boards (UID, or address if unknown) disconnected by hand this session, which
+    /// auto-connect skips. Cleared by connecting to the board or turning its auto-connect on.
     pub muted: Mutex<HashSet<String>>,
-    /// What's connected or being connected to: the address, plus the board
-    /// UID the scan matched it to. Read back on disconnect to know what to mute.
+    /// What's connected or being connected to; tells a disconnect what to mute.
     pub identity: Mutex<Option<LinkIdentity>>,
-    /// Why the last attempt failed (transport wouldn't open, reboot refused),
-    /// until the next attempt starts.
+    /// Why the last attempt failed, until the next one starts.
     pub error: Mutex<Option<String>>,
 }
 
@@ -172,26 +138,14 @@ pub struct LinkIdentity {
 }
 
 impl LinkIdentity {
-    /// The key muting uses: the board's UID when the scan knew it (so it
-    /// follows the board across COM port renumbering), else the address.
+    /// The UID follows a board across COM port renumbering; the address is the fallback.
     fn mute_key(&self) -> String {
         self.candidate_uid.clone().unwrap_or_else(|| self.address.clone())
     }
 }
 
-/// Opens the transport for `endpoint`, bounding the part of it the OS would
-/// otherwise stretch to its own limit.
-///
-/// `mavlink`'s `tcpout` is a bare `TcpStream::connect` with no timeout, so an
-/// address that nothing answers blocks for the whole SYN-retry budget. Probing
-/// first with an explicit deadline — the same thing `scan_links` does for SITL
-/// — bounds that, which is also what bounds how long a cancelled attempt's
-/// thread can linger before it notices the epoch moved on.
-///
-/// Every resolved address is tried, not just the first, the same way
-/// `TcpStream::connect` itself does: on Windows `localhost` resolves to `::1`
-/// ahead of `127.0.0.1`, and SITL only listens on IPv4, so probing the first
-/// address alone would refuse a host that `tcpout` would have reached fine.
+/// `mavlink`'s `tcpout` has no timeout, so probe with a deadline first. Tries every resolved
+/// address: on Windows `localhost` gives `::1` first, but SITL only listens on IPv4.
 fn open_connection(endpoint: &str) -> Result<Arc<dyn MavConnection<MavMessage> + Send + Sync>, String> {
     if let Some(rest) = endpoint.strip_prefix("tcp:") {
         let addresses: Vec<SocketAddr> = rest
@@ -222,25 +176,15 @@ fn open_connection(endpoint: &str) -> Result<Arc<dyn MavConnection<MavMessage> +
         .map_err(|error| format!("could not open {address}: {error}"))
 }
 
-/// Puts everything an epoch owns back to "no vehicle": the transport, the
-/// target, the telemetry snapshot, heartbeat liveness and the parameter cache.
-/// Every lifecycle transition goes through here rather than clearing its own
-/// subset, because a field one path forgets is a field that survives into the
-/// next vehicle — a stale `target` in particular makes `read_loop` treat every
-/// heartbeat of the next vehicle as foreign.
+/// Resets everything an epoch owns. Every lifecycle transition goes through here: a field one
+/// path forgot would leak into the next vehicle.
 ///
-/// `only_if_generation` is the epoch the caller believes it still owns. The
-/// lifecycle commands pass `None`: they are themselves what defines the next
-/// epoch, so they always win. A background thread passes its own lease, so a
-/// teardown racing a fresh `connect_link` can't wipe the link that replaced
-/// it. Returns whether the reset actually happened.
+/// Background threads pass their own generation so they can't wipe a newer link; lifecycle
+/// commands pass `None` and always win. Returns whether the reset happened.
 fn reset_link_state(app: &AppHandle, only_if_generation: Option<u64>) -> bool {
     let state = app.state::<LinkState>();
 
-    // Locked in the order `read_loop` takes them — snapshot, then target, then
-    // connection — because it can hold the snapshot while its prearm-edge
-    // branch reaches for the target and then, inside `send_async`, for the
-    // connection. Any other order here is a deadlock against that path.
+    // Lock order must match `read_loop` (snapshot, target, connection) to avoid a deadlock.
     let reset = {
         let mut snapshot = state.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         let mut target = state.target.lock().unwrap_or_else(|e| e.into_inner());
@@ -258,27 +202,20 @@ fn reset_link_state(app: &AppHandle, only_if_generation: Option<u64>) -> bool {
         }
     };
 
-    // Outside the locks above: `params` has its own, and there is no reason to
-    // hold four at once.
     if reset {
         params::clear(app);
     }
     reset
 }
 
-/// Makes `connection` the live link for `generation` and starts the three
-/// threads that serve it, each holding that generation as its lease.
-///
-/// Returns false if the epoch moved on while the caller was opening the
-/// transport — that's a cancel taking effect, and dropping `connection` on the
-/// way out is what closes the socket nobody asked for any more.
+/// Returns false if the generation moved on while the transport was opening (a cancel);
+/// dropping `connection` then closes the socket.
 fn install_link(app: &AppHandle, connection: Arc<dyn MavConnection<MavMessage> + Send + Sync>, generation: u64) -> bool {
     let state = app.state::<LinkState>();
 
     {
-        // Checked under the same lock `reset_link_state` clears under, so a
-        // disconnect that lands during the blocking open can't be overwritten
-        // by the very attempt it cancelled.
+        // Checked under the lock `reset_link_state` clears under, so an attempt can't overwrite
+        // the disconnect that cancelled it.
         let mut slot = state.connection.lock().unwrap_or_else(|e| e.into_inner());
         if state.generation.load(Ordering::SeqCst) != generation {
             return false;
@@ -316,36 +253,23 @@ fn install_link(app: &AppHandle, connection: Arc<dyn MavConnection<MavMessage> +
     let prearm_handle = app.clone();
     std::thread::spawn(move || prearm_check_loop(prearm_handle, generation, prearm_interval));
 
+    let heartbeat_handle = app.clone();
+    std::thread::spawn(move || gcs_heartbeat_loop(heartbeat_handle, generation));
+
     true
 }
 
-/// True only for the aircraft's own HEARTBEAT, not one from another GCS,
-/// companion computer or peripheral sharing the link.
-///
-/// `sim_vehicle.py` starts a MAVProxy that holds SITL's SERIAL0, and
-/// ArduPilot's MAVLink router forwards that MAVProxy's broadcast heartbeat
-/// (sys 255, comp 230, `MAV_TYPE_GCS`) back out of the other serial ports. So
-/// a GCS connected to 5762 receives two heartbeats carrying two different
-/// source IDs, only one of which is the vehicle. The forwarding only starts
-/// once this end transmits, which is why a passive listener on the same port
-/// never sees the second one.
-///
-/// `MAV_AUTOPILOT_INVALID` is the spec's own marker for "this component is not
-/// a flight controller", and every non-autopilot is required to send it — so
-/// this catches gimbals and companion computers too, not just the MAVProxy
-/// that prompted it.
+/// False for another GCS, companion computer or peripheral sharing the link. For example, SITL
+/// forwards the heartbeat of `sim_vehicle.py`'s MAVProxy to its other ports. Non-autopilots
+/// must send `MAV_AUTOPILOT_INVALID`.
 fn is_vehicle_heartbeat(data: &HEARTBEAT_DATA) -> bool {
     data.autopilot != MavAutopilot::MAV_AUTOPILOT_INVALID && data.mavtype != MavType::MAV_TYPE_GCS
 }
 
-/// Read messages until asked to stop. Emission is throttled because SITL sends
-/// roughly fifty messages a second and the UI cannot use that rate — it would
-/// just be re-rendering faster than a human can read.
-/// How far the vehicle's boot clock must step back before it counts as a
-/// reboot rather than messages arriving slightly out of order.
+/// How far the boot clock must step back to count as a reboot rather than out-of-order
+/// messages.
 const REBOOT_CLOCK_SLACK_MS: u32 = 1_000;
 
-/// `time_boot_ms` from the routinely streamed messages that carry it.
 fn boot_time_ms(message: &MavMessage) -> Option<u32> {
     match message {
         MavMessage::ATTITUDE(data) => Some(data.time_boot_ms),
@@ -363,16 +287,10 @@ fn read_loop(
 ) {
     let mut last_emit = Instant::now();
     let mut last_heartbeat: Option<Instant> = None;
-    // The vehicle's own boot clock, from the last message that carried one —
-    // see `boot_time_ms`. Per read loop on purpose: an app-initiated reboot
-    // reopens the link (`reboot_reconnect_loop`) and starts a fresh loop, and
-    // the frontend already reloads on that reconnect.
+    // Per read loop on purpose: an app-initiated reboot starts a fresh loop, and the frontend
+    // already reloads on that reconnect.
     let mut last_boot_ms: Option<u32> = None;
-    // Tracks the previous `prearm_pass` value so we can detect the passing →
-    // failing edge and fire an immediate check without waiting for the periodic
-    // poll loop. Initialised to `None` (unknown) so the very first `false`
-    // reading after connecting doesn't incorrectly fire a check — only a
-    // confirmed transition from `true` triggers one.
+    // `None` until known, so only a confirmed true → false transition triggers a check.
     let mut last_prearm_pass: Option<bool> = None;
 
     loop {
@@ -384,17 +302,9 @@ fn read_loop(
             Ok((header, message)) => {
                 let state = app.state::<LinkState>();
 
-                // A heartbeat from anything that isn't our vehicle is dropped
-                // before it can touch the target, the snapshot or link liveness
-                // — see `is_vehicle_heartbeat`. Once a vehicle is locked in, a
-                // heartbeat carrying any other source ID is ignored for the rest
-                // of the link's life, so a second autopilot appearing on a
-                // shared link can't take over the session mid-flight.
-                //
-                // Everything that isn't a heartbeat still routes as before;
-                // `set_status` at the bottom of the loop is deliberately left
-                // outside this guard so a link carrying nothing but foreign
-                // heartbeats still ages into `Losing`.
+                // Drop heartbeats from anything but the vehicle locked in, so a second
+                // autopilot can't take over the session. `set_status` below stays outside this
+                // guard so a link with only foreign heartbeats still ages into `Losing`.
                 let foreign_heartbeat = match &message {
                     MavMessage::HEARTBEAT(data) => {
                         let id = (header.system_id, header.component_id);
@@ -406,14 +316,8 @@ fn read_loop(
 
                 if !foreign_heartbeat {
                     if matches!(message, MavMessage::HEARTBEAT(_)) {
-                        // The first heartbeat on this link, or the first after
-                        // a silence long enough to have shown as `Losing`. The
-                        // link comes back from that on its own, but the vehicle
-                        // may have rebooted behind it (a power cycle over a
-                        // telemetry radio), which wipes every message interval
-                        // asked for — RC_CHANNELS, ATTITUDE and the rest drop
-                        // back to the port's defaults, often off entirely. So
-                        // both are treated as a fresh session and asked again.
+                        // After a silence the vehicle may have rebooted, which wipes the
+                        // requested message intervals, so treat it as a fresh session.
                         let session_start = last_heartbeat.is_none_or(|at| at.elapsed() > LOSING_AFTER);
                         last_heartbeat = Some(Instant::now());
                         state.last_heartbeat_ms.store(
@@ -429,12 +333,9 @@ fn read_loop(
                         }
                     }
 
-                    // A power cycle behind a link that stays open (a telemetry
-                    // radio) only shows as Losing → Connected, the same as a
-                    // radio dropout. The boot clock going backwards is what
-                    // tells them apart — the frontend reloads parameters on it,
-                    // which a dropout must not trigger (it would restart any
-                    // dump in progress).
+                    // A power cycle behind an open link looks like a radio dropout; only the
+                    // boot clock going backwards tells them apart. The frontend reloads
+                    // parameters on this.
                     let from_vehicle = *state.target.lock().unwrap_or_else(|e| e.into_inner())
                         == Some((header.system_id, header.component_id));
                     if let (true, Some(boot_ms)) = (from_vehicle, boot_time_ms(&message)) {
@@ -461,11 +362,8 @@ fn read_loop(
                         }
                     }
 
-                    // Fire an immediate prearm check on every passing → failing
-                    // transition, regardless of where the periodic poll timer sits.
-                    // This keeps the reasons list current whenever the vehicle
-                    // starts oscillating between states — the periodic loop still
-                    // runs its normal keep-alive rhythm in parallel.
+                    // Refreshes the reasons list right away instead of waiting for the periodic
+                    // poll.
                     if last_prearm_pass == Some(true) && current_prearm_pass == Some(false) {
                         if let Some(target) = *state.target.lock().unwrap_or_else(|e| e.into_inner()) {
                             let _ = commands::send_async(&app, MavCmd::MAV_CMD_RUN_PREARM_CHECKS, [0.0; 7], target);
@@ -496,13 +394,34 @@ fn read_loop(
         );
     }
 
-    // The transport is finished, so tear the epoch down rather than leaving a
-    // dead connection installed: a send against it would otherwise look like
-    // it succeeded, and `send_sync` would wait out its full timeout instead of
-    // reporting `NotConnected`. Guarded by our own generation so a connect
-    // that raced us keeps the link it just installed.
+    // Tear down rather than leave a dead connection installed: sends to it would seem to
+    // succeed, and `send_sync` would wait out its timeout. Our generation guards a link that
+    // raced us.
     if reset_link_state(&app, Some(generation)) && !app.state::<LinkState>().reconnecting.load(Ordering::SeqCst) {
         set_status(&app, LinkStatus::Lost);
+    }
+}
+
+/// ArduPilot's GCS failsafe relies on this. The connection is looked up each time so a
+/// torn-down link, whose port the flasher may own, is never kept open.
+fn gcs_heartbeat_loop(app: AppHandle, generation: u64) {
+    let heartbeat = MavMessage::HEARTBEAT(HEARTBEAT_DATA {
+        mavtype: MavType::MAV_TYPE_GCS,
+        autopilot: MavAutopilot::MAV_AUTOPILOT_INVALID,
+        mavlink_version: 3,
+        ..HEARTBEAT_DATA::DEFAULT
+    });
+
+    loop {
+        let state = app.state::<LinkState>();
+        if state.generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let connection = state.connection.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(connection) = connection {
+            let _ = connection.send_default(&heartbeat);
+        }
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -527,11 +446,8 @@ fn watchdog_loop(app: AppHandle, generation: u64) {
     }
 }
 
-/// Periodically re-triggers ArduPilot's prearm checks so SYS_STATUS and any
-/// `PreArm:` STATUSTEXT lines stay current without the operator doing anything.
-/// Skipped while armed — ArduPilot's own docs say it returns
-/// MAV_RESULT_TEMPORARILY_REJECTED in that case, so sending it then would just
-/// be noise in the console.
+/// Keeps SYS_STATUS and `PreArm:` messages current. Skipped while armed, when ArduPilot rejects
+/// it.
 fn prearm_check_loop(app: AppHandle, generation: u64, interval: Duration) {
     loop {
         std::thread::sleep(interval);
@@ -558,8 +474,6 @@ fn set_status(app: &AppHandle, status: LinkStatus) {
     let state = app.state::<LinkState>();
     let mut current = state.status.lock().unwrap_or_else(|e| e.into_inner());
 
-    // Emitting only on change keeps the frontend from re-rendering at the
-    // reader loop's tick rate.
     if *current == Some(status) {
         return;
     }
@@ -569,15 +483,9 @@ fn set_status(app: &AppHandle, status: LinkStatus) {
     publish(app);
 }
 
-/// `rename_all` is deliberately `serialize`-only: the frontend wants
-/// camelCase, but `usb_boards.json` spells these variants exactly as they're
-/// written here, so renaming the *deserialize* side too would make every row
-/// of that file fail to parse — and because `usb_boards()` parses lazily
-/// inside `scan_links`, that failure surfaces as a non-unwinding panic in a
-/// WebView2 callback (a hard abort, not an error dialog) rather than at
-/// startup. `SiKRadio` gets an explicit wire name because serde's camelCase
-/// rule only lowercases the first character (`siKRadio`), which isn't what
-/// `UsbBoardClass` in `connection.ts` declares.
+/// `rename_all` is `serialize`-only: `usb_boards.json` spells the variants as written here.
+/// `SiKRadio` needs an explicit name because camelCase would give `siKRadio`, unlike
+/// `UsbBoardClass` in `connection.ts`.
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub enum UsbBoardClass {
@@ -596,13 +504,8 @@ struct UsbBoard {
     name: String,
 }
 
-/// Parsed once from `usb_boards.json` (embedded into the binary at compile
-/// time via `include_str!`, not read from disk at runtime) and cached —
-/// `scan_links` runs on a few-second timer while the connect dropdown is
-/// open, so re-parsing on every call would be wasted work. A malformed file
-/// is a build-time mistake, not something that can happen in the field, so
-/// panicking on it here rather than silently returning no boards is the
-/// right failure mode.
+/// Cached because `scan_links` runs every few seconds. A malformed file is a build mistake, so
+/// panicking is fine.
 fn usb_boards() -> &'static [UsbBoard] {
     static BOARDS: std::sync::OnceLock<Vec<UsbBoard>> = std::sync::OnceLock::new();
     BOARDS.get_or_init(|| {
@@ -610,9 +513,8 @@ fn usb_boards() -> &'static [UsbBoard] {
     })
 }
 
-/// `product_id: 0` in the table is a vendor-only wildcard (matches any
-/// product from that vendor) — used for vendors that only ship flight
-/// controllers, e.g. CubePilot.
+/// `product_id: 0` matches any product from that vendor, for vendors that only ship flight
+/// controllers.
 fn identify_usb_board(vendor_id: u16, product_id: u16) -> Option<&'static UsbBoard> {
     usb_boards()
         .iter()
@@ -626,52 +528,29 @@ fn board_baud(class: UsbBoardClass) -> u32 {
     }
 }
 
-/// `label` is what the UI shows, `address` is the exact string that would be
-/// passed to `connect_link` if this entry is picked — kept separate so a
-/// recognized board can show a friendly name *and* the literal connect
-/// string it resolves to, rather than hiding one behind the other.
+/// `label` is shown; `address` is what `connect_link` takes.
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedLink {
     pub label: String,
     pub address: String,
-    /// `None` for non-USB entries (SITL) — a recognized USB board always
-    /// has a class, used by the firmware-flashing port picker to filter
-    /// out radios/GPS units that obviously aren't a flight controller.
+    /// `None` for SITL. Lets the flashing port picker filter out radios and GPS units.
     pub class: Option<UsbBoardClass>,
-    /// USB vendor and product ID, `None` for non-USB entries. ArduPilot's
-    /// firmware manifest lists a `USBID` per build, so these are what let
-    /// the firmware picker narrow ~300 boards down to the one plugged in —
-    /// the same thing QGroundControl does.
+    /// `None` for SITL. Matched against the firmware manifest's `USBID`.
     pub vid: Option<u16>,
     pub pid: Option<u16>,
-    /// The bare serial port name (e.g. `COM5`), independent of `address`'s
-    /// `serial:<port>:<baud>` MAVLink connection string — flashing opens
-    /// the port directly at the bootloader's own baud rate, not whatever
-    /// baud this board talks MAVLink at.
+    /// Bare name (e.g. `COM5`): flashing opens the port directly, not via `address`.
     pub port_name: Option<String>,
-    /// Best-effort match for `vehicle_profile`'s per-board UID, derived from
-    /// the USB serial number — see `chibios_uid_from_serial`. `None` when
-    /// there's no serial number, or it doesn't look like one of these UIDs,
-    /// which just means this particular board can't be recognized until it's
-    /// actually connected once and reports its UID over MAVLink instead.
+    /// From `chibios_uid_from_serial`; `None` means the board can't be recognized until it has
+    /// connected once.
     pub candidate_uid: Option<String>,
 }
 
-/// Every current ArduPilot board runs ChibiOS on an STM32, and reports its
-/// USB serial-number descriptor as the plain hex of the chip's 96-bit
-/// (12-byte) unique ID register — the exact same bytes `AUTOPILOT_VERSION`'s
-/// `uid2` field carries once connected, just zero-padded there to 18 bytes
-/// (see `telemetry::autopilot_version::apply`). So the pre-connect UID is
-/// derivable, not guessed: right-pad the USB serial to the same 18-byte hex
-/// length and it's the identical string `board_uid` will be once the board
-/// actually answers a heartbeat.
+/// ChibiOS reports the STM32's 96-bit unique ID in hex as its USB serial number, the same bytes
+/// as `AUTOPILOT_VERSION.uid2`, which zero-pads to 18 bytes. Padding the serial the same way
+/// gives `board_uid` before connecting.
 ///
-/// Returns `None` for anything that doesn't look like that — no serial
-/// number, one longer than 12 bytes already, or containing non-hex
-/// characters (some vendors put a human-readable string here instead). A
-/// board that doesn't match still works the normal way: connect once,
-/// and its real `board_uid` takes over as the identity from then on.
+/// `None` for serials that don't look like that, e.g. a human-readable string.
 fn chibios_uid_from_serial(serial: &str) -> Option<String> {
     const UID2_HEX_LEN: usize = 36; // 18 bytes
     if serial.is_empty()
@@ -686,21 +565,11 @@ fn chibios_uid_from_serial(serial: &str) -> Option<String> {
     Some(uid)
 }
 
-/// Collapses a board's several USB CDC interfaces down to the one worth
-/// connecting to.
+/// A flight controller shows up as several COM ports with the same serial number; the lowest
+/// interface carries MAVLink and the others never answer.
 ///
-/// An ArduPilot flight controller enumerates as more than one serial port
-/// from a single physical board — a Pixhawk 6C appears as interface 0 and
-/// interface 2, two COM ports with the same vendor, product and serial
-/// number. Interface 0 is the one carrying MAVLink; the other is the
-/// secondary port (SLCAN on boards that have it) and never answers a
-/// heartbeat. Offering both makes the operator pick between two names for
-/// one board, half of which silently fail to connect.
-///
-/// Only deduplicated when the board reports a serial number. Without one,
-/// two identical boards are indistinguishable from one board's two
-/// interfaces, and silently hiding a second real board is worse than
-/// listing one board twice.
+/// Boards without a serial number aren't deduplicated: hiding a second real board is worse than
+/// listing one twice.
 fn primary_interface_only(ports: Vec<serialport::SerialPortInfo>) -> Vec<serialport::SerialPortInfo> {
     // key -> (lowest interface seen, index of the port that had it)
     let mut best: HashMap<(u16, u16, String), (u8, usize)> = HashMap::new();
@@ -713,8 +582,7 @@ fn primary_interface_only(ports: Vec<serialport::SerialPortInfo>) -> Vec<serialp
         let Some(serial) = usb.serial_number.clone() else {
             continue;
         };
-        // A port with no interface number sorts last, so a known interface
-        // is always preferred over an unknown one.
+        // No interface number sorts last.
         let interface = usb.interface.unwrap_or(u8::MAX);
         let key = (usb.vid, usb.pid, serial);
 
@@ -733,9 +601,7 @@ fn primary_interface_only(ports: Vec<serialport::SerialPortInfo>) -> Vec<serialp
     ports.into_iter().zip(keep).filter_map(|(port, keep)| keep.then_some(port)).collect()
 }
 
-/// One scan: recognized USB boards plus SITL if it's listening. Blocks
-/// (enumerating ports, probing SITL), so it only runs on the link manager's
-/// scanner thread or inside the async `refresh_links` command.
+/// Blocks, so only call it from the scanner thread or an async command.
 fn scan_links() -> Vec<ScannedLink> {
     let mut found = Vec::new();
 
@@ -779,25 +645,13 @@ fn scan_links() -> Vec<ScannedLink> {
     found
 }
 
-/*
- * ── Link manager ────────────────────────────────────────────────────────
- *
- * Everything about *which* link exists lives here, not in the frontend:
- * scanning for boards, auto-connecting a saved one, remembering which the
- * operator deliberately disconnected, and the last error. The frontend sends
- * intents (connect, disconnect, reboot, rescan) and renders one published
- * snapshot. This used to live in a React hook, and every component that
- * called it ran its own copy — its own scan timer, auto-connect and muted
- * list — so disconnecting from the top bar muted a board in one copy while
- * another reconnected it.
- */
+/* Which link exists is decided only here; the frontend sends intents and renders the published
+   snapshot. */
 
-/// How often the scanner runs while disconnected.
 const SCAN_INTERVAL: Duration = Duration::from_secs(3);
 
-/// Everything the frontend shows about the link, published as `link-state`
-/// on every change and returned by `link_state` for components that mount
-/// later.
+/// Published as `link-state` on every change, and returned by `link_state` for components that
+/// mount later.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkSnapshot {
@@ -816,9 +670,8 @@ fn snapshot_of(app: &AppHandle) -> LinkSnapshot {
     LinkSnapshot {status, endpoint, error, available}
 }
 
-/// Sends the current snapshot. Always the whole thing, read fresh, so two
-/// publishes racing each other can only ever leave the frontend on a real
-/// current state, never a half-updated one.
+/// Always the whole snapshot, read fresh, so racing publishes can't leave the frontend
+/// half-updated.
 fn publish(app: &AppHandle) {
     let _ = app.emit("link-state", snapshot_of(app));
 }
@@ -835,7 +688,6 @@ fn is_idle(app: &AppHandle) -> bool {
     )
 }
 
-/// Runs a scan and publishes it if anything changed.
 fn rescan(app: &AppHandle) -> Vec<ScannedLink> {
     let found = scan_links();
     let state = app.state::<LinkState>();
@@ -851,12 +703,8 @@ fn rescan(app: &AppHandle) -> Vec<ScannedLink> {
     found
 }
 
-/// Connects to the one scanned board saved with auto-connect, if there is
-/// exactly one and nothing rules it out. More than one does nothing rather
-/// than guess which the operator meant — the same reasoning
-/// `identify_usb_board` uses for an unrecognized VID/PID: a wrong guess that
-/// looks like a real choice is worse than no choice at all. Never while a
-/// flash owns a port.
+/// Connects only when exactly one saved board is present, rather than guess between several.
+/// Never while flashing.
 fn try_auto_connect(app: &AppHandle) {
     if crate::firmware::flash::is_busy(app) || !is_idle(app) {
         return;
@@ -880,12 +728,8 @@ fn try_auto_connect(app: &AppHandle) {
     }
 }
 
-/// Starts the scanner: while cleanly disconnected, scan every few seconds
-/// and auto-connect a saved board. Only while "disconnected" — a live or
-/// tearing-down link shouldn't have a port it might be using probed out from
-/// under it, and "lost"/"error" mean something was just tried and didn't
-/// work; connecting again there would fight whatever the operator is looking
-/// at. Called once from `lib.rs` at startup.
+/// Scans only while "disconnected": a live link's port shouldn't be probed, and after
+/// "lost"/"error" reconnecting would fight the operator.
 pub fn start_link_manager(app: AppHandle) {
     std::thread::spawn(move || loop {
         if is_idle(&app) {
@@ -896,16 +740,12 @@ pub fn start_link_manager(app: AppHandle) {
     });
 }
 
-/// Starts a connection attempt — the one path every connect goes through,
-/// by hand or automatic. A deliberate connect to a board un-mutes it.
-///
-/// Returns as soon as the attempt is handed to a worker thread; the outcome
-/// arrives in the published snapshot (status, and `error` when the
-/// transport can't be opened at all).
+/// The one path every connect goes through. Returns immediately; the outcome arrives in the
+/// published snapshot. Un-mutes the board.
 fn begin_connect(app: &AppHandle, endpoint: String) {
     let state = app.state::<LinkState>();
-    // Ending the previous epoch has to happen here, in order, before anything
-    // can observe a half-old link — only the blocking open goes to the worker.
+    // The previous epoch must end before the worker starts; only the blocking open is handed
+    // off.
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     reset_link_state(app, None);
 
@@ -940,44 +780,34 @@ fn begin_connect(app: &AppHandle, endpoint: String) {
             }
         };
 
-        // A false return is a cancel that landed while the open above blocked
-        // — `install_link` drops the connection and nothing else is touched.
+        // Returns false if cancelled while the open blocked.
         install_link(&handle, connection, generation);
     });
 }
 
-/// Starts connecting to `endpoint`. A plain (non-async) command is fine:
-/// the blocking open is on a worker thread, see `begin_connect`.
 #[tauri::command]
 pub fn connect_link(endpoint: String, app: AppHandle) {
     begin_connect(&app, endpoint);
 }
 
-/// The current link snapshot — for a component that mounts after the last
-/// `link-state` event.
 #[tauri::command]
 pub fn link_state(app: AppHandle) -> LinkSnapshot {
     snapshot_of(&app)
 }
 
-/// Rescans now instead of waiting for the next tick (the connect dropdown
-/// opening). Also returns what it found, for the firmware page's port picker.
+/// Runs now instead of at the next tick; the firmware page's port picker uses the return value.
 #[tauri::command(async)]
 pub fn refresh_links(app: AppHandle) -> Vec<ScannedLink> {
     rescan(&app)
 }
 
-/// Un-mutes a board so auto-connect can pick it up again — called when the
-/// operator turns its auto-connect on, which should take effect now, not
-/// stay silently suppressed by an earlier manual disconnect.
+/// Called when auto-connect is turned on, which should override an earlier manual disconnect.
 pub fn unmute(app: &AppHandle, uid: &str) {
     app.state::<LinkState>().muted.lock().unwrap_or_else(|e| e.into_inner()).remove(uid);
 }
 
-/// Ends the current epoch, and mutes what was connected so auto-connect
-/// doesn't put it straight back. Bumping the generation before the reset is
-/// what makes this instant even with a connect still in flight: the worker's
-/// `install_link` sees the new generation and drops what it opened.
+/// Mutes the board so auto-connect doesn't put it straight back. Bumping the generation first
+/// also cancels a connect in flight.
 #[tauri::command]
 pub fn disconnect_link(app: AppHandle, state: State<LinkState>) {
     set_status(&app, LinkStatus::Disconnecting);
@@ -996,11 +826,7 @@ pub fn disconnect_link(app: AppHandle, state: State<LinkState>) {
 mod tests {
     use super::*;
 
-    /// `usb_boards.json` is `include_str!`'d and parsed lazily on the first
-    /// `scan_links`, so a mismatch between the file and the types here isn't
-    /// a compile error — it's a runtime abort in front of the operator. This
-    /// forces the same `OnceLock` the app does, turning that into an
-    /// ordinary test failure.
+    /// `usb_boards.json` is parsed lazily, so a type mismatch would otherwise abort at runtime.
     #[test]
     fn usb_boards_json_matches_the_types_it_deserializes_into() {
         let boards = usb_boards();
@@ -1011,19 +837,15 @@ mod tests {
         );
     }
 
-    /// Checks the shape `scan_links` hands the frontend. Note this only
-    /// reaches the board table if the machine running the tests actually has
-    /// a serial port — `identify_usb_board` is what forces it — so it can't
-    /// stand in for `usb_boards_json_matches_the_types_it_deserializes_into`
-    /// above, which forces the parse unconditionally. Asserts on shape
-    /// rather than contents, since what's plugged in varies.
+    /// Only reaches the board table if this machine has a serial port, so it can't replace the
+    /// test above. Asserts shape only, since what's plugged in varies.
     #[test]
     fn scan_links_serializes_for_the_frontend_without_panicking() {
         let json = serde_json::to_value(scan_links()).expect("scanned links should serialize");
         for link in json.as_array().expect("an array") {
             assert!(link.get("label").is_some_and(|v| v.is_string()));
             assert!(link.get("address").is_some_and(|v| v.is_string()));
-            // camelCase, not `port_name` — `FirmwarePage` reads `portName`.
+            // `FirmwarePage` reads `portName`.
             assert!(link.get("portName").is_some());
             assert!(link.get("class").is_some());
         }
@@ -1047,10 +869,8 @@ mod tests {
         ports.into_iter().map(|p| p.port_name).collect()
     }
 
-    /// Exactly what a Pixhawk 6C reports over USB: one board, one serial
-    /// number, two COM ports on interfaces 0 and 2. Only interface 0 speaks
-    /// MAVLink, so listing both offers a choice where one option can only
-    /// fail.
+    /// What a real Pixhawk 6C reports: one serial number, two COM ports. Only interface 0
+    /// speaks MAVLink.
     #[test]
     fn a_boards_second_usb_interface_is_not_offered_as_a_second_board() {
         let ports = vec![
@@ -1060,8 +880,7 @@ mod tests {
         assert_eq!(names(primary_interface_only(ports)), ["COM11"]);
     }
 
-    /// Order must not decide the winner — the lowest interface wins whether
-    /// it was enumerated first or second.
+    /// Enumeration order must not decide the winner.
     #[test]
     fn the_lowest_interface_wins_regardless_of_enumeration_order() {
         let low_first = vec![
@@ -1071,9 +890,7 @@ mod tests {
         assert_eq!(names(primary_interface_only(low_first)), ["COM11"]);
     }
 
-    /// Two of the same board are two boards. They differ only by serial
-    /// number, and dropping one would hide hardware the operator has
-    /// plugged in.
+    /// Two of the same board differ only by serial number.
     #[test]
     fn two_identical_boards_both_survive() {
         let ports = vec![
@@ -1085,9 +902,7 @@ mod tests {
         assert_eq!(names(primary_interface_only(ports)), ["COM11", "COM21"]);
     }
 
-    /// With no serial number there is no way to tell one board's two
-    /// interfaces from two boards. Listing a board twice is recoverable;
-    /// hiding a real one is not.
+    /// Listing a board twice is recoverable; hiding a real one is not.
     #[test]
     fn ports_without_a_serial_number_are_left_alone() {
         let ports = vec![
@@ -1097,9 +912,7 @@ mod tests {
         assert_eq!(names(primary_interface_only(ports)), ["COM3", "COM4"]);
     }
 
-    /// The frontend's `UsbBoardClass` union in `connection.ts` is matched
-    /// against by string (`link.class === "pixhawk"` in the flashing port
-    /// picker), so these wire names are load-bearing, not cosmetic.
+    /// `connection.ts` matches these strings.
     #[test]
     fn usb_board_class_serializes_to_the_names_the_frontend_declares() {
         let names: Vec<String> = [
@@ -1114,12 +927,8 @@ mod tests {
         assert_eq!(names, [r#""pixhawk""#, r#""sikRadio""#, r#""rtkGps""#, r#""openPilot""#]);
     }
 
-    /// The exact serial number a real Pixhawk 6C reported over USB
-    /// (VID:PID `0x3162:0x0053`), right-padded to `uid2`'s 18-byte length —
-    /// this is the actual round trip a saved auto-connect profile depends
-    /// on: `chibios_uid_from_serial`'s output has to equal what
-    /// `telemetry::autopilot_version::apply` would derive from that same
-    /// board's `AUTOPILOT_VERSION.uid2` once it's actually connected.
+    /// A real Pixhawk 6C serial number. The result must equal what `autopilot_version::apply`
+    /// derives from `uid2`, or saved auto-connect breaks.
     #[test]
     fn derives_the_same_uid_a_real_pixhawk_6c_reports_over_mavlink() {
         assert_eq!(
@@ -1133,7 +942,7 @@ mod tests {
         assert_eq!(chibios_uid_from_serial(""), None); // empty
         assert_eq!(chibios_uid_from_serial("NOTHEX12345678901234567"), None); // non-hex
         assert_eq!(chibios_uid_from_serial("abc"), None); // odd length
-        // Longer than the 18-byte uid2 field can hold.
+        // Longer than the 18-byte uid2 field.
         assert_eq!(chibios_uid_from_serial(&"ab".repeat(19)), None);
     }
 
@@ -1146,21 +955,13 @@ mod tests {
     }
 }
 
-/// How long a reboot has to bring the vehicle back before giving up.
 const REBOOT_DEADLINE: Duration = Duration::from_secs(20);
-/// ArduPilot's own override for its refuse-while-armed check on
-/// `PREFLIGHT_REBOOT_SHUTDOWN` (param 6, `handle_preflight_reboot` in
-/// GCS_Common.cpp). Only sent after the operator confirms rebooting armed.
+/// ArduPilot's override for refusing to reboot while armed (param 6, `handle_preflight_reboot`
+/// in GCS_Common.cpp). Only sent after the operator confirms.
 const FORCE_REBOOT_MAGIC: f32 = 20190226.0;
 
-/// Reopens the link after a reboot until the vehicle is heard from again.
-///
-/// Reboot is only done when a HEARTBEAT arrives, not when the port opens: a
-/// port can open while the vehicle is still coming up and then drop again
-/// (USB re-enumerating), and that has to mean "keep trying", not "lost". So
-/// each opened link is watched until it either hears a heartbeat (done) or
-/// dies (reopen), all inside one deadline. `reconnecting` stays set for the
-/// whole loop so `read_loop` doesn't report those deaths as a lost link.
+/// Done only when a HEARTBEAT arrives: a port can open mid-boot and drop again as USB
+/// re-enumerates, which means retry, not lost.
 fn reboot_reconnect_loop(app: AppHandle, endpoint: String, mut generation: u64) {
     let deadline = Instant::now() + REBOOT_DEADLINE;
     let state = app.state::<LinkState>();
@@ -1176,16 +977,11 @@ fn reboot_reconnect_loop(app: AppHandle, endpoint: String, mut generation: u64) 
             break Some(LinkStatus::Lost);
         }
 
-        // Bounded by `open_connection` rather than by the OS, so a board that
-        // hasn't finished rebooting costs one attempt — not a stall that runs
-        // past the deadline above and ignores a disconnect while it does.
         let Ok(connection) = open_connection(&endpoint) else {
             continue;
         };
 
-        // Claiming the next epoch with a compare-exchange is what lets a
-        // disconnect that landed during the open above win: if the generation
-        // moved at all, this fails and the connection is dropped unused.
+        // Compare-exchange lets a disconnect that landed during the open win.
         if state
             .generation
             .compare_exchange(generation, generation + 1, Ordering::SeqCst, Ordering::SeqCst)
@@ -1198,25 +994,23 @@ fn reboot_reconnect_loop(app: AppHandle, endpoint: String, mut generation: u64) 
             break None;
         }
 
-        // Watch this link until the vehicle speaks or the link dies.
         loop {
             std::thread::sleep(Duration::from_millis(250));
             if state.generation.load(Ordering::SeqCst) != generation {
                 break 'outer None;
             }
             if state.last_heartbeat_ms.load(Ordering::SeqCst) != 0 {
-                break 'outer None; // back: read_loop has already published Connected
+                break 'outer None; // read_loop has already published Connected
             }
             let alive = state.connection.lock().unwrap_or_else(|e| e.into_inner()).is_some();
             if !alive {
-                // The transport died before the vehicle was heard: still
-                // coming up. Put the status back and reopen.
+                // Still coming up; put the status back and reopen.
                 set_status(&app, LinkStatus::Rebooting);
                 continue 'outer;
             }
             if Instant::now() >= deadline {
-                // Open but silent — leave it; read_loop keeps listening and
-                // publishes Connected if the vehicle does turn up.
+                // Open but silent: read_loop keeps listening and publishes Connected if the
+                // vehicle turns up.
                 break 'outer None;
             }
         }
@@ -1230,20 +1024,8 @@ fn reboot_reconnect_loop(app: AppHandle, endpoint: String, mut generation: u64) 
     }
 }
 
-/// Reboots the vehicle, then reconnects to it.
-///
-/// Waits for the vehicle to accept first: ArduPilot acks
-/// `PREFLIGHT_REBOOT_SHUTDOWN` before restarting, and refuses it while armed
-/// unless forced. Going to "rebooting" without that answer (as this used to)
-/// meant a refused or lost command still showed a full reboot-and-reconnect
-/// while the vehicle carried on unchanged. A vehicle that goes silent
-/// without acking counts as rebooting — its ack was lost on the way out.
-///
-/// The endpoint comes from `LinkState`, not the caller: any page can ask for
-/// a reboot, and only the one that connected ever knew the address.
-///
-/// `force` sends ArduPilot's armed override; the frontend only sets it after
-/// the operator confirms rebooting an armed vehicle.
+/// Waits for the ack first, since ArduPilot refuses while armed unless forced; silence without
+/// an ack counts as rebooting. `force` is only set after the operator confirms.
 #[tauri::command]
 pub async fn reboot_link(force: bool, app: AppHandle) -> Result<(), String> {
     let state = app.state::<LinkState>();

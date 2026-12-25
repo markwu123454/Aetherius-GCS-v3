@@ -27,10 +27,7 @@ async function load(vehicletype: ManifestVehicleType): Promise<void> {
     }
 }
 
-// Both catalogs are the same ArduPilot-published board list regardless of
-// which vehicle is connected (or whether one is at all) — fetched once at
-// module load so they're already sitting there the first time the Firmware
-// page opens, rather than starting a multi-second download every visit.
+// Fetched at module load, because the download takes several seconds.
 for (const type of VEHICLE_TYPES) {
     void load(type);
 }

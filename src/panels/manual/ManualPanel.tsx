@@ -1,16 +1,6 @@
 /**
- * Manual flight panel — PFD (attitude, speed, altitude), a numeric readout,
- * and RC input monitor.
- *
- * Layout by dock position (see `area` prop):
- *
- * Bottom dock (horizontal): PFD, readout and RC monitor sit side by side. The
- * two instruments split the width left over once the readout has taken its
- * own natural width between them. Both maintain their own fixed aspect ratio
- * and scale to the largest size that fits their cell.
- *
- * Side dock (vertical): the same three stacked, the instruments splitting the
- * height left over around the readout. Same aspect-ratio scaling applies.
+ * Bottom dock: PFD, readout and RC monitor side by side. Side dock: stacked. The instruments
+ * keep their aspect ratio and share what the readout leaves.
  */
 
 import {useConnection} from "@/lib/vehicle/useConnection.ts";

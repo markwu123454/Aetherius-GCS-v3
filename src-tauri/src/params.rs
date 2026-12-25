@@ -33,20 +33,17 @@ pub struct ParamState {
     expected_count: Mutex<Option<u16>>,
     pending_batch: Mutex<Vec<(String, CachedParam)>>,
     write_waiters: Mutex<HashMap<String, oneshot::Sender<f32>>>,
-    /// When the last `PARAM_VALUE` arrived — how `complete_dump` tells a dump
-    /// still streaming from one that has stopped short.
+    /// Lets `complete_dump` tell a streaming dump from one that stopped short.
     last_arrival: Mutex<Option<Instant>>,
-    /// Bumped by every `clear`, which ends whichever `complete_dump` was
-    /// watching the dump before it.
+    /// Bumped by every `clear`, ending any older `complete_dump`.
     fetch_epoch: AtomicU64,
 }
 
-/// How long a dump can go quiet before it counts as stalled.
+/// Silence before a dump counts as stalled.
 const STALL_AFTER: Duration = Duration::from_secs(2);
-/// Stalled rounds in a row with nothing new before giving up — a vehicle
-/// that never answers isn't asked forever.
+/// Stalled rounds in a row with nothing new before giving up.
 const MAX_IDLE_ROUNDS: u32 = 10;
-/// Missing values asked for one at a time per round; the rest wait for the next.
+/// Missing values requested individually per round.
 const MAX_READS_PER_ROUND: usize = 50;
 
 #[derive(Clone, Serialize)]
@@ -79,11 +76,8 @@ fn type_name(t: MavParamType) -> &'static str {
     }
 }
 
-/// Every `PARAM_VALUE` lands here, whether it's part of a bulk dump or the
-/// echo of a `PARAM_SET`. ArduPilot encodes non-float parameters as their
-/// literal numeric value cast to `f32` — not bit-reinterpreted — so
-/// `param_value` is already the real number; no decoding beyond that cast is
-/// needed.
+/// Dump values and `PARAM_SET` echoes both land here. ArduPilot casts non-float parameters to
+/// `f32` rather than bit-reinterpreting them, so no decoding is needed.
 pub fn on_value(app: &AppHandle, data: &PARAM_VALUE_DATA) {
     let Ok(name) = data.param_id.to_str() else {
         return;
@@ -111,9 +105,7 @@ pub fn on_value(app: &AppHandle, data: &PARAM_VALUE_DATA) {
     }
 }
 
-/// Drains whatever has arrived since the last call, for `link.rs`'s
-/// already-throttled emit tick to publish as one `param-values` event rather
-/// than one IPC round trip per parameter — a full dump is thousands of them.
+/// Batched because a full dump is thousands of values.
 pub fn drain_batch(app: &AppHandle) -> Option<ParamBatch> {
     let state = app.state::<ParamState>();
     let batch = std::mem::take(&mut *state.pending_batch.lock().unwrap_or_else(|e| e.into_inner()));
@@ -134,8 +126,7 @@ pub fn drain_batch(app: &AppHandle) -> Option<ParamBatch> {
     Some(ParamBatch {total, values})
 }
 
-/// Forgets everything read so far. Called on disconnect so a value read from
-/// one vehicle is never shown as current for whatever connects next.
+/// Called on disconnect so values never carry over to the next vehicle.
 pub fn clear(app: &AppHandle) {
     let state = app.state::<ParamState>();
     state.values.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -145,16 +136,9 @@ pub fn clear(app: &AppHandle) {
     state.fetch_epoch.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Sees one `PARAM_REQUEST_LIST` through to a full set of values.
-///
-/// A single request isn't enough. ArduPilot drops it outright while its
-/// parameters are still loading, and right after a reboot it's already
-/// sending heartbeats by then — exactly when the frontend asks — so all that
-/// arrives is the handful it pushes out on its own as boot code sets sensor
-/// IDs and the like, each carrying the full count. A lossy radio drops values
-/// out of the middle of a dump too. So whenever values stop arriving short of
-/// the count, this asks again: for the whole list if little of the dump came
-/// through, otherwise for just the missing indices.
+/// One request isn't enough: ArduPilot drops it while its parameters are still loading after
+/// boot, and radios lose values mid-dump. When values stop short of the count, asks again for
+/// the whole list if little arrived, otherwise for the missing indices.
 fn complete_dump(app: AppHandle, epoch: u64) {
     let mut last_request = Instant::now();
     let mut last_have = 0;
@@ -177,8 +161,7 @@ fn complete_dump(app: AppHandle, epoch: u64) {
         let expected = *state.expected_count.lock().unwrap_or_else(|e| e.into_inner());
         let (have, missing) = {
             let values = state.values.lock().unwrap_or_else(|e| e.into_inner());
-            // Indices only come from the dump itself: a value ArduPilot pushes
-            // out on its own carries index 65535, which is filtered out here.
+            // Values ArduPilot pushes on its own carry index 65535.
             let missing = expected.map(|count| {
                 let seen: HashSet<u16> = values.values().map(|p| p.index).filter(|&i| i < count).collect();
                 (0..count).filter(|i| !seen.contains(i)).collect::<Vec<u16>>()
@@ -229,7 +212,7 @@ fn complete_dump(app: AppHandle, epoch: u64) {
     }
 }
 
-/// Every cached value as `(name, value, type name)`, for the CLI.
+/// `(name, value, type name)`
 pub(crate) fn cached_values(app: &AppHandle) -> Vec<(String, f32, &'static str)> {
     let values = app.state::<ParamState>().values.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut out: Vec<_> = values.into_iter().map(|(name, p)| (name, p.value, type_name(p.param_type))).collect();
@@ -237,7 +220,7 @@ pub(crate) fn cached_values(app: &AppHandle) -> Vec<(String, f32, &'static str)>
     out
 }
 
-/// How many values are cached, and how many the vehicle says it has.
+/// (cached, total the vehicle reports)
 pub(crate) fn loaded_counts(app: &AppHandle) -> (usize, Option<u16>) {
     let state = app.state::<ParamState>();
     let loaded = state.values.lock().unwrap_or_else(|e| e.into_inner()).len();
@@ -251,7 +234,6 @@ pub fn refresh_params(app: AppHandle, link: State<LinkState>) -> Result<(), Stri
     start_refresh(&app)
 }
 
-/// Clears the cache and fetches every parameter again in the background.
 pub(crate) fn start_refresh(app: &AppHandle) -> Result<(), String> {
     let link = app.state::<LinkState>();
     let target = link
@@ -298,9 +280,7 @@ pub async fn set_param(app: AppHandle, name: String, value: f32) -> Result<f32, 
         .clone()
         .ok_or_else(|| "not connected".to_string())?;
 
-    // Echo back the type we last saw for this param. ArduPilot only reads
-    // this field for its own bookkeeping, but a well-formed message still
-    // needs one, and REAL32 is a harmless default for a param never read.
+    // ArduPilot only uses the type for bookkeeping; REAL32 is a safe default.
     let param_type = app
         .state::<ParamState>()
         .values
@@ -311,10 +291,8 @@ pub async fn set_param(app: AppHandle, name: String, value: f32) -> Result<f32, 
         .unwrap_or(MavParamType::MAV_PARAM_TYPE_REAL32);
 
     let (tx, rx) = oneshot::channel();
-    // Replacing whatever was already waiting on this name is deliberate: a
-    // second write to the same param supersedes the first, and the dropped
-    // sender is how the first `await` below learns that, rather than hanging
-    // until its own timeout.
+    // A second write to the same param supersedes the first; the dropped sender tells the first
+    // `await`.
     app.state::<ParamState>()
         .write_waiters
         .lock()
@@ -331,9 +309,7 @@ pub async fn set_param(app: AppHandle, name: String, value: f32) -> Result<f32, 
 
     match tokio::time::timeout(Duration::from_secs(3), rx).await {
         Ok(Ok(echoed)) => {
-            // PARAM_SET has no ack of its own — an echoed value that differs
-            // from what was requested is the only way ArduPilot has to say
-            // "clamped" or "rejected", so it's treated as failure here.
+            // PARAM_SET has no ack: a differing echo means clamped or rejected.
             if (echoed - value).abs() > (value.abs().max(1.0) * 1e-3) {
                 Err(format!("vehicle set {name} to {echoed} instead of the requested {value}"))
             } else {

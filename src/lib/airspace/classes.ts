@@ -1,29 +1,24 @@
-/**
- * Airspace class definitions and their default presentation.
- *
- * Deliberately free of any import that pulls in `expand.js` — `settings.ts`
- * needs these defaults, and routing that through the loader would drag the
- * geodesic library into the preferences module graph for no reason.
- */
+/** Must not import `expand.js`: `settings.ts` needs these defaults without the geodesic library. */
 
 export type AirspaceClass = "b" | "c" | "d" | "e";
 
 export interface AirspaceClassDefinition {
     id: AirspaceClass;
     label: string;
-    /** Palette token supplying the default colour. Palette values, unlike the
-     * semantic `--color-layer-01` family, do not change with the display mode,
-     * so they can be resolved once when a layer is created. */
+    /**
+     * Must be a palette token: unlike the semantic ones, those don't change with the display
+     * mode.
+     */
     colorToken: string;
     dashed: boolean;
-    /** Class E is 15MB and 4,327 features against 2.6MB for B/C/D together, so
-     * it stays off until asked for. */
+    /** Class E is 15MB against 2.6MB for B/C/D together, so it's off by default. */
     visible: boolean;
 }
 
-/** Chart convention maps onto the palette about as closely as it goes: blue for
- * the B/D pair, red standing in for the magenta of C, and grey for E, which is
- * mostly a background wash over very large areas. */
+/**
+ * Close to chart convention: blue for B/D, red for C's magenta, grey for E, which covers very
+ * large areas.
+ */
 export const AIRSPACE_CLASSES: AirspaceClassDefinition[] = [
     {id: "b", label: "Class B", colorToken: "--color-blue-60", dashed: false, visible: true},
     {id: "c", label: "Class C", colorToken: "--color-red-50", dashed: false, visible: true},
@@ -33,9 +28,7 @@ export const AIRSPACE_CLASSES: AirspaceClassDefinition[] = [
 
 export interface AirspaceClassSettings {
     visible: boolean;
-    /** `null` means "whatever `colorToken` resolves to" rather than a frozen
-     * copy of it, so a palette change in `theme.css` still reaches anyone who
-     * never picked a custom colour. */
+    /** `null` follows `colorToken`, so palette changes still apply. */
     color: string | null;
     dashed: boolean;
 }

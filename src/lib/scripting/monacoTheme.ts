@@ -1,11 +1,6 @@
 import * as monaco from "monaco-editor";
 
-/**
- * Editor chrome only, pulled from `theme.css`'s Gray 100 tokens so the
- * editor's surface doesn't look like a foreign widget dropped onto the page.
- * Carbon has no opinion on syntax colors, so token colors stay whatever
- * Monaco's bundled "vs-dark" theme already uses.
- */
+/** Editor chrome from `theme.css`'s Gray 100 tokens; syntax colors stay Monaco's "vs-dark". */
 export const EDITOR_THEME_NAME = "aetherius-dark";
 
 export function defineEditorTheme(): void {

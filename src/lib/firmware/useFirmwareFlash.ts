@@ -17,14 +17,7 @@ function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * Drives one flash attempt from `flash-progress`/`flash-result` events —
- * `flash_start` itself only confirms the background thread started (see
- * `firmwareFlash.ts`), so this is the only place that knows how far along
- * it actually is. Shape mirrors `useAccelCalibration`: a phase enum plus
- * whatever detail the current phase carries, driven entirely by events
- * rather than polling.
- */
+/** Driven by events, since `flash_start` only confirms that the flash began. */
 export function useFirmwareFlash() {
     const [stage, setStage] = useState<FlashStage>("idle");
     const [programProgress, setProgramProgress] = useState<{done: number; total: number} | null>(null);

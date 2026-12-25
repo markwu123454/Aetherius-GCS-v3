@@ -107,22 +107,14 @@ interface ParamLoadReviewProps {
     onClose: () => void;
 }
 
-/**
- * Full-width takeover of the Parameters page body while a loaded file is
- * being reviewed — deliberately not a small modal (see `Modal.tsx`) and not
- * squeezed alongside the group tree / detail pane, since a diff can run into
- * the hundreds of rows and the normal three-pane layout has no room left for
- * one more thing. Mirrors `ParametersPage`'s existing pattern of branching
- * the whole body on a status, just with one more state.
- */
+/** Takes over the page body, since a diff can run to hundreds of rows. */
 export default function ParamLoadReview({fileName, rows, connected, armed, onSet, onClose}: ParamLoadReviewProps) {
     const changed = useMemo(() => rows.filter((r) => r.status === "changed"), [rows]);
     const unrecognized = useMemo(() => rows.filter((r) => r.status === "unrecognized"), [rows]);
     const unchangedCount = useMemo(() => rows.filter((r) => r.status === "unchanged").length, [rows]);
 
-    // Checked by default: changed & settable. Unrecognized names are almost
-    // always a sign the file doesn't belong to this vehicle, so they start
-    // unchecked — including one is an explicit opt-in, not a default.
+    // Unrecognized names usually mean the file belongs to another vehicle, so they start
+    // unchecked.
     const [checked, setChecked] = useState<Set<string>>(
         () => new Set(changed.filter((r) => !r.def?.readOnly).map((r) => r.name)),
     );

@@ -3,11 +3,9 @@ import {LiveParamEntry} from "./liveParams.ts";
 import {ParamOption, VehicleFirmware} from "./paramSheet.ts";
 
 /**
- * Which servo outputs drive a motor, and which of their own `SERVOx_*`
- * params the firmware still reads. Motors don't go through an output's
- * MIN/TRIM/MAX the way a servo does — see each rule below for the firmware
- * path it follows (ArduPilot master: AP_Motors_Class.cpp `rc_write`,
- * SRV_Channel.cpp, AP_BLHeli.cpp, ArduPlane/servos.cpp).
+ * Which servo outputs drive a motor, and which of their `SERVOx_*` params still apply. Follows
+ * ArduPilot master: AP_Motors_Class.cpp `rc_write`, SRV_Channel.cpp, AP_BLHeli.cpp,
+ * ArduPlane/servos.cpp.
  */
 
 /** Which of an output's own `SERVOx_*` params the firmware reads. */
@@ -25,25 +23,25 @@ export interface MotorOutput {
     channel: number;
     /** "Motor 5", "Throttle Left". */
     label: string;
-    /** `multirotor`: the motor mixer, ranged by `MOT_`/`Q_M_`. `throttle`:
-     * Plane's fixed-wing throttle, ranged by the output's own SERVOx params. */
+    /**
+     * `multirotor`: the motor mixer, ranged by `MOT_`/`Q_M_`. `throttle`: Plane's fixed-wing
+     * throttle, ranged by SERVOx.
+     */
     source: "multirotor" | "throttle";
-    /** DShot: ArduPilot pins the output's range to 1000–2000 itself. */
+    /** DShot: ArduPilot pins the range to 1000–2000. */
     digital: boolean;
     servoFields: ServoFields;
 }
 
-/** The multirotor motor group: `MOT_` on Copter, `Q_M_` on a QuadPlane. */
+/** `MOT_` on Copter, `Q_M_` on a QuadPlane. */
 export interface MultirotorConfig {
     prefix: "MOT_" | "Q_M_";
-    /** PWM/OneShot update rate. */
     speedParam: "RC_SPEED" | "Q_RC_SPEED";
     frameClassParam: "FRAME_CLASS" | "Q_FRAME_CLASS";
     frameTypeParam: "FRAME_TYPE" | "Q_FRAME_TYPE";
 }
 
-/** `null` when the vehicle reports no motor group: a Heli build (H_ params
- * instead), or a Plane without `Q_ENABLE`. */
+/** `null` on a Heli build (H_ params instead) or a Plane without `Q_ENABLE`. */
 export function multirotorConfig(firmware: VehicleFirmware, live: Map<string, LiveParamEntry>): MultirotorConfig | null {
     if (firmware === "ArduCopter") {
         return live.has("MOT_PWM_TYPE")
@@ -60,12 +58,14 @@ export function isDshotType(type: number): boolean {
     return type >= 4 && type <= 7;
 }
 
-/** `MOT_PWM_TYPE` 8 (PWMRange) and 9 (PWMAngle): motors honour each output's
- * own SERVOx range instead of `MOT_PWM_MIN/MAX`. */
+/**
+ * `MOT_PWM_TYPE` 8 (PWMRange) and 9 (PWMAngle) use each output's SERVOx range instead of
+ * `MOT_PWM_MIN/MAX`.
+ */
 export const PWM_TYPE_RANGE = 8;
 export const PWM_TYPE_ANGLE = 9;
 
-/** Bit `bit` of a mask up to 32 bits wide — plain `&` goes negative at bit 31. */
+/** Plain `&` goes negative at bit 31. */
 export function hasBit(mask: number, bit: number): boolean {
     return Math.floor(Math.round(mask) / 2 ** bit) % 2 === 1;
 }
@@ -76,16 +76,13 @@ export function withBit(mask: number, bit: number, on: boolean): number {
     return on ? current + 2 ** bit : current - 2 ** bit;
 }
 
-/** `SERVO_BLH_MASK` + a DShot `SERVO_BLH_OTYPE` turns an output digital
- * whatever drives it. */
+/** `SERVO_BLH_MASK` plus a DShot `SERVO_BLH_OTYPE` makes any output digital. */
 function blhDigital(live: Map<string, LiveParamEntry>, channel: number): boolean {
     const type = Math.round(live.get("SERVO_BLH_OTYPE")?.value ?? 0);
     return isDshotType(type) && hasBit(live.get("SERVO_BLH_MASK")?.value ?? 0, channel - 1);
 }
 
-/** The mixer writes motors as raw PWM (`set_output_pwm`), bypassing the
- * output's SERVOx params, except under PWMRange/PWMAngle where it writes a
- * scaled value through them. Digital outputs have them forced. */
+/** The mixer writes raw PWM, bypassing SERVOx params, except under PWMRange/PWMAngle. */
 function multirotorFields(pwmType: number, digital: boolean): ServoFields {
     if (digital) return NO_FIELDS;
     if (pwmType === PWM_TYPE_RANGE) return {min: true, trim: false, max: true, reversed: true};
@@ -100,18 +97,13 @@ const THROTTLE_LABELS: Record<string, string> = {
 };
 
 /**
- * Every output, in channel order, that drives a motor.
- *
- * - `MotorN` with a motor group: a motor, unless the frame layout marks that
- *   MotorN as a servo (Coax/Single fins, Tri's tail) — those are written as
- *   angles through the output's SERVOx params like any servo.
- * - Copter `ThrottleLeft/Right`: BiCopter's two motors, raw PWM from
- *   `MOT_PWM_MIN/MAX`. Copter's plain `Throttle` is a scaled output and stays
- *   a servo row.
- * - Plane `Throttle`/`ThrottleLeft`/`ThrottleRight`: fixed-wing throttle as a
- *   0–100% value through the output's MIN/MAX, and through TRIM as zero
- *   thrust once `THR_MIN` is negative. (A tailsitter's VTOL left/right
- *   motors use `Q_M_PWM` instead; forward flight is what's modelled here.)
+ * In channel order:
+ * - `MotorN`: a motor, unless the frame layout marks it as a servo (Coax/Single fins, Tri's
+ * tail).
+ * - Copter `ThrottleLeft/Right`: BiCopter's motors, raw PWM. Plain `Throttle` stays a servo
+ * row.
+ * - Plane `Throttle`/`ThrottleLeft`/`ThrottleRight`: 0–100% through MIN/MAX, with TRIM as zero
+ * once `THR_MIN` is negative. Tailsitter VTOL motors, which use `Q_M_PWM`, aren't modelled.
  */
 export function findMotorOutputs(
     firmware: VehicleFirmware,

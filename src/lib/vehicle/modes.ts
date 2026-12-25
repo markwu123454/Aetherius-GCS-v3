@@ -1,11 +1,6 @@
 import {VehicleKind} from "./vehicle.ts";
 
-/**
- * ArduPilot's `custom_mode` is only meaningful alongside vehicle type — mode 3
- * is AUTO on Copter and TRAINING on Plane. One table per type it's actually
- * possible to distinguish; `Other` (Rover, sub, antenna tracker, ...) has no
- * table of its own yet, since nothing here can tell those apart.
- */
+/** `custom_mode` depends on vehicle type: 3 is AUTO on Copter but TRAINING on Plane. */
 export const COPTER_MODES: Record<number, string> = {
     0: "STABILIZE",
     1: "ACRO",
@@ -60,24 +55,16 @@ export const PLANE_MODES: Record<number, string> = {
     23: "QACRO",
     24: "THERMAL",
     25: "LOITER ALT QLAND",
+    26: "AUTOLAND",
+    27: "GLIDE",
 };
 
-/**
- * The mode table for a vehicle type, or `null` for a type (or absent
- * heartbeat) this app can't yet distinguish modes for — same rule
- * `modeLabel` uses, exposed so callers that need the whole list (a mode
- * switcher) and the one that needs a single label don't drift apart.
- */
+/** `null` for a vehicle type without a mode table. */
 export function modesForKind(vehicleKind: VehicleKind | null): Record<number, string> | null {
     return vehicleKind === "multirotor" ? COPTER_MODES : vehicleKind === "plane" ? PLANE_MODES : null;
 }
 
-/**
- * `customMode === null` means no HEARTBEAT has arrived yet. A number outside
- * the table means a mode this list doesn't know about — shown as the raw
- * number rather than hidden, since that's still more useful to an operator
- * than nothing.
- */
+/** `null` means no HEARTBEAT yet. Unknown modes show as the raw number. */
 export function modeLabel(vehicleKind: VehicleKind | null, customMode: number | null): string {
     if (customMode === null) {
         return "—";

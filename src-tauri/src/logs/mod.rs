@@ -15,33 +15,28 @@ use mavlink::{
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::oneshot;
+use tokio::sync::mpsc;
 
 use crate::{link::LinkState, vehicle_profile};
 
 pub mod analysis;
 pub mod parser;
 
-/// How many bytes `LOG_DATA`'s `data` field holds per reply — the
-/// protocol's own fixed chunk size, not a tunable.
+/// Fixed by the protocol.
 const LOG_CHUNK_BYTES: u32 = 90;
 
 const LOG_LIST_POLL_INTERVAL: Duration = Duration::from_millis(200);
-/// How long to wait, per round, for `LOG_ENTRY` replies to a
-/// `LOG_REQUEST_LIST` before re-sending it.
+/// Wait per round before re-sending `LOG_REQUEST_LIST`.
 const LOG_LIST_ROUND_TIMEOUT: Duration = Duration::from_secs(2);
 const LOG_LIST_MAX_ROUNDS: u32 = 5;
 
-const LOG_CHUNK_TIMEOUT: Duration = Duration::from_secs(1);
-const LOG_CHUNK_MAX_RETRIES: u32 = 5;
-/// The error string `download_log` returns when it stopped because of
-/// `cancel_download` rather than a real failure — the frontend matches on
-/// this to skip showing it as an error.
+/// Silence before the missing range is asked for again.
+const LOG_STALL_TIMEOUT: Duration = Duration::from_secs(1);
+/// Consecutive re-requests that may bring back nothing before giving up.
+const LOG_STALL_MAX_RETRIES: u32 = 5;
+/// The frontend matches on this to skip showing it as an error.
 const CANCELLED: &str = "cancelled";
-/// How often to emit `log-download-progress` during a transfer — a 90-byte
-/// chunk can mean tens of thousands of them for one log, and emitting a
-/// progress event for every single one floods the IPC bridge for no
-/// visible benefit.
+/// A log can be tens of thousands of chunks; one event each would flood IPC.
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Serialize)]
@@ -52,10 +47,6 @@ pub struct LogEntry {
     pub size: u32,
 }
 
-/// The fields of a `LOG_DATA` reply this module actually needs, copied out
-/// on arrival — a local type rather than passing the mavlink crate's own
-/// `LOG_DATA_DATA` through the oneshot, so nothing here depends on whether
-/// that struct happens to derive `Clone`.
 struct LogChunk {
     ofs: u32,
     id: u16,
@@ -65,23 +56,16 @@ struct LogChunk {
 
 #[derive(Default)]
 pub struct LogsState {
-    /// Every `LOG_ENTRY` seen since the current `list_logs` call cleared
-    /// this, keyed by log id.
+    /// Seen since the current `list_logs` call, keyed by log id.
     entries: Mutex<HashMap<u16, LogEntry>>,
-    /// `num_logs` from the most recently seen `LOG_ENTRY` — every entry in
-    /// a listing reports the same total, so whichever arrived last is as
-    /// good as any. `None` until the first one arrives.
+    /// Every `LOG_ENTRY` in a listing reports the same total.
     total: Mutex<Option<u16>>,
-    /// The chunk `download_log`'s current iteration is waiting on, if any.
-    pending_chunk: Mutex<Option<oneshot::Sender<LogChunk>>>,
-    /// Set by `cancel_download` to the id it wants stopped. Checked by the
-    /// in-flight `download_log` loop for that id between chunks; cleared at
-    /// the start of every new `download_log` call.
+    /// One download at a time: a second replaces this, and the first then fails.
+    chunk_sink: Mutex<Option<mpsc::UnboundedSender<LogChunk>>>,
+    /// Id to stop, set by `cancel_download` and cleared when a download starts.
     cancel: Mutex<Option<u16>>,
 }
 
-/// Routes one `LOG_ENTRY` into the shared map `list_logs` polls. Called
-/// from `dispatch.rs`.
 pub fn on_log_entry(app: &AppHandle, data: &LOG_ENTRY_DATA) {
     let state = app.state::<LogsState>();
     state
@@ -92,12 +76,35 @@ pub fn on_log_entry(app: &AppHandle, data: &LOG_ENTRY_DATA) {
     *state.total.lock().unwrap_or_else(|e| e.into_inner()) = Some(data.num_logs);
 }
 
-/// Routes a `LOG_DATA` reply to whichever chunk request is currently
-/// waiting on one. Called from `dispatch.rs`.
+/// Runs on the link's read thread.
 pub fn on_log_data(app: &AppHandle, data: &LOG_DATA_DATA) {
-    let chunk = LogChunk { ofs: data.ofs, id: data.id, count: data.count, data: data.data };
-    if let Some(sender) = app.state::<LogsState>().pending_chunk.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = sender.send(chunk);
+    if let Some(sender) = app.state::<LogsState>().chunk_sink.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let _ = sender.send(LogChunk { ofs: data.ofs, id: data.id, count: data.count, data: data.data });
+    }
+}
+
+/// Removes a download's `chunk_sink` on every exit path, unless another download has replaced
+/// it.
+struct ChunkSinkGuard<'a> {
+    app: &'a AppHandle,
+    sender: mpsc::UnboundedSender<LogChunk>,
+}
+
+impl<'a> ChunkSinkGuard<'a> {
+    fn install(app: &'a AppHandle) -> (Self, mpsc::UnboundedReceiver<LogChunk>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *app.state::<LogsState>().chunk_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sender.clone());
+        (Self { app, sender }, receiver)
+    }
+}
+
+impl Drop for ChunkSinkGuard<'_> {
+    fn drop(&mut self) {
+        let state = self.app.state::<LogsState>();
+        let mut sink = state.chunk_sink.lock().unwrap_or_else(|e| e.into_inner());
+        if sink.as_ref().is_some_and(|current| current.same_channel(&self.sender)) {
+            *sink = None;
+        }
     }
 }
 
@@ -117,13 +124,8 @@ fn current_link(app: &AppHandle) -> Result<(Arc<dyn MavConnection<MavMessage> + 
     Ok((connection, target))
 }
 
-/// Lists every dataflash log on the vehicle. Sends `LOG_REQUEST_LIST` for
-/// the full id range (0..0xFFFF, ArduPilot's own "give me everything"
-/// convention) and waits for a `LOG_ENTRY` per log — since a radio link
-/// drops packets, this polls the shared state for up to
-/// `LOG_LIST_ROUND_TIMEOUT` and re-sends the same request if entries are
-/// still missing, up to `LOG_LIST_MAX_ROUNDS` times, rather than trusting a
-/// single round trip.
+/// Asks for ids 0..0xFFFF (ArduPilot's "everything") and re-sends while entries are missing,
+/// since radio links drop packets.
 #[tauri::command]
 pub async fn list_logs(app: AppHandle) -> Result<Vec<LogEntry>, String> {
     let (connection, target) = current_link(&app)?;
@@ -149,8 +151,7 @@ pub async fn list_logs(app: AppHandle) -> Result<Vec<LogEntry>, String> {
     if entries.is_empty() {
         Err("the vehicle never responded to the log list request".to_string())
     } else {
-        // A partial list (some entries never arrived after every retry)
-        // still beats discarding everything collected so far.
+        // A partial list beats discarding everything.
         Ok(entries)
     }
 }
@@ -185,15 +186,13 @@ struct DownloadProgress {
 pub struct DownloadedLog {
     pub id: u16,
     pub path: String,
-    /// The file's size on disk. ArduPilot reuses log numbers once logs are
-    /// erased, so an id alone can't tell this file apart from a newer log
-    /// with the same number still on the vehicle; id and size together can.
+    /// Bytes on disk. ArduPilot reuses log numbers after an erase, so only id and size together
+    /// identify a log.
     pub size: u64,
 }
 
-/// The file name for the `copy`th distinct log saved under `id`:
-/// `00000042.bin` for the first, then `00000042-2.bin`, `00000042-3.bin`, …
-/// for later logs the vehicle gave the same number.
+/// `00000042.bin`, then `00000042-2.bin`, `00000042-3.bin`, … for later logs with the same
+/// number.
 fn log_file_name(id: u16, copy: u32) -> String {
     if copy <= 1 {
         format!("{id:08}.bin")
@@ -202,11 +201,7 @@ fn log_file_name(id: u16, copy: u32) -> String {
     }
 }
 
-/// The log id in a name `log_file_name` produced, or `None` for anything
-/// else in the folder. Only `.bin` files count: `logs/analysis.rs`'s
-/// `save_analysis_state` writes a JSON sidecar into this same directory
-/// (older builds named it `<id>.json`), and a file whose stem parses as the
-/// same numeric id would otherwise be handed back as if it were the log.
+/// Only `.bin`: older builds wrote `<id>.json` sidecars into the same folder.
 pub(crate) fn parse_log_file_name(name: &str) -> Option<u16> {
     let stem = name.strip_suffix(".bin")?;
     let id = match stem.split_once('-') {
@@ -219,12 +214,8 @@ pub(crate) fn parse_log_file_name(name: &str) -> Option<u16> {
     id.parse::<u16>().ok()
 }
 
-/// Where to save a freshly downloaded log `id` in `dir` without overwriting
-/// a different log. ArduPilot reuses log numbers once logs are erased, so an
-/// `00000042.bin` already on disk may be an older flight than the log 42
-/// just downloaded. Tries each `log_file_name` in turn: a free name is used;
-/// a file with exactly these bytes is the same log downloaded again and is
-/// returned as already saved (`true`); any other file is left alone.
+/// ArduPilot reuses log numbers after an erase, so an existing file may be a different flight.
+/// Identical bytes return `true` (already saved); any other file is never overwritten.
 fn save_path_for(dir: &Path, id: u16, bytes: &[u8]) -> io::Result<(PathBuf, bool)> {
     let mut copy = 1;
     loop {
@@ -242,12 +233,7 @@ fn save_path_for(dir: &Path, id: u16, bytes: &[u8]) -> io::Result<(PathBuf, bool
     }
 }
 
-/// Scans the connected vehicle's own `logs/` folder (see
-/// `vehicle_profile::vehicle_dir`) for files already downloaded, so the
-/// Logs page can show "already have this one" without needing to have
-/// downloaded it in the current session. Each comes back with its size,
-/// since the id alone can match a different log the vehicle has since
-/// given the same number.
+/// Sizes are included because an id alone can match a different log.
 #[tauri::command]
 pub fn list_downloaded_logs(app: AppHandle) -> Result<Vec<DownloadedLog>, String> {
     let dir = vehicle_profile::vehicle_dir(&app)?.join("logs");
@@ -272,10 +258,7 @@ pub fn list_downloaded_logs(app: AppHandle) -> Result<Vec<DownloadedLog>, String
     Ok(out)
 }
 
-/// Requests that an in-flight `download_log` for `id` stop after its
-/// current chunk. A no-op if `id` isn't the download actually in progress —
-/// matches `pending_chunk`'s "one in-flight download at a time" model, so a
-/// stale cancel from a finished download can't affect a later one.
+/// No-op unless `id` is the download in progress.
 #[tauri::command]
 pub fn cancel_download(app: AppHandle, id: u16) {
     *app.state::<LogsState>().cancel.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
@@ -285,32 +268,16 @@ fn is_cancelled(app: &AppHandle, id: u16) -> bool {
     *app.state::<LogsState>().cancel.lock().unwrap_or_else(|e| e.into_inner()) == Some(id)
 }
 
-/// Downloads one log's raw bytes and writes them to
-/// `$APPDATA/<vehicle>/logs/<id>.bin` — `<vehicle>` is the connected
-/// board's own hardware UID (see `vehicle_profile.rs`), or `unknown` if it
-/// hasn't reported one, so two different aircraft's log `#21`s can't
-/// overwrite each other. A different log already saved under the same id
-/// (the vehicle reuses numbers once logs are erased) is never overwritten:
-/// the new one gets the next free name from `save_path_for`, and the same
-/// log downloaded again isn't written twice. Returns the saved path. `size` comes from the
-/// caller's own `LogEntry` (from `list_logs`) — read `LOG_CHUNK_BYTES` at a
-/// time sequentially, one `LOG_REQUEST_DATA`/`LOG_DATA` round trip per
-/// chunk, retrying a chunk up to `LOG_CHUNK_MAX_RETRIES` times before
-/// giving up on the whole download. Emits `log-download-progress` after
-/// every chunk so the frontend can show a progress bar without polling.
+/// Saves to `$APPDATA/<vehicle>/logs/`, where `<vehicle>` is the board's UID or `unknown`.
+/// `size` comes from `list_logs`.
 ///
-/// Whether the transfer completes, is cancelled via `cancel_download`, or
-/// errors out, a `LOG_REQUEST_END` is always sent afterward — ArduPilot
-/// uses that to know the GCS is done pulling chunks and it can resume
-/// normal logging behavior, so it needs sending on every exit path, not
-/// just success.
+/// `LOG_REQUEST_END` is sent on every exit path so ArduPilot resumes normal logging.
 #[tauri::command]
 pub async fn download_log(app: AppHandle, id: u16, size: u32) -> Result<String, String> {
     let (path, _) = download(&app, id, size, &|_, _| {}).await?;
     Ok(path.to_string_lossy().to_string())
 }
 
-/// The connected vehicle's own log folder (see `vehicle_profile.rs`).
 pub(crate) fn logs_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(vehicle_profile::vehicle_dir(app)?.join("logs"))
 }
@@ -320,9 +287,8 @@ pub(crate) fn cached_entries(app: &AppHandle) -> Vec<LogEntry> {
     sorted_entries(app)
 }
 
-/// `download_log`'s work, also used by the CLI: returns the saved path and
-/// whether that exact log was already on disk. `on_progress` gets
-/// `(received, total)` at the same pace as the progress events.
+/// Returns the path and whether that exact log was already on disk. `on_progress` gets
+/// `(received, total)`.
 pub(crate) async fn download(
     app: &AppHandle,
     id: u16,
@@ -350,6 +316,94 @@ pub(crate) async fn download(
     Ok((path, already_saved))
 }
 
+/// Half-open `[start, end)` chunk indices; `None` once all are in.
+fn next_missing_run(have: &[bool], chunks: usize) -> Option<(usize, usize)> {
+    let have = &have[..chunks.min(have.len())];
+    let start = have.iter().position(|&got| !got)?;
+    let end = have[start..].iter().position(|&got| got).map_or(have.len(), |n| start + n);
+    Some((start, end))
+}
+
+/// The byte range to ask for and the chunk index just past it.
+#[derive(Debug, PartialEq)]
+struct RangeRequest {
+    ofs: u32,
+    count: u32,
+    last: usize,
+}
+
+/// Rebuilds a log from `LOG_DATA` replies that may arrive out of order, twice, or not at all.
+/// No I/O, so it's testable.
+struct LogAssembly {
+    id: u16,
+    bytes: Vec<u8>,
+    have: Vec<bool>,
+    /// `LOG_ENTRY`'s size, until a short reply shows the data ends sooner.
+    end: u32,
+    received: u32,
+}
+
+impl LogAssembly {
+    fn new(id: u16, size: u32) -> Self {
+        Self {
+            id,
+            bytes: vec![0; size as usize],
+            have: vec![false; (size as usize).div_ceil(LOG_CHUNK_BYTES as usize)],
+            end: size,
+            received: 0,
+        }
+    }
+
+    fn next_request(&self) -> Option<RangeRequest> {
+        let chunk = LOG_CHUNK_BYTES as usize;
+        let (first, last) = next_missing_run(&self.have, (self.end as usize).div_ceil(chunk))?;
+        let ofs = (first * chunk) as u32;
+        Some(RangeRequest { ofs, count: ((last * chunk) as u32).min(self.end) - ofs, last })
+    }
+
+    /// Returns whether it added anything new, and whether it ends the wait for `request`. A
+    /// late reply to an earlier request never ends the wait.
+    fn accept(&mut self, chunk: &LogChunk, request: &RangeRequest) -> (bool, bool) {
+        if chunk.id != self.id || chunk.ofs % LOG_CHUNK_BYTES != 0 || chunk.ofs >= self.end {
+            return (false, false);
+        }
+
+        let index = (chunk.ofs / LOG_CHUNK_BYTES) as usize;
+        let got = (chunk.count as usize).min(LOG_CHUNK_BYTES as usize);
+        let end_of_log = got < LOG_CHUNK_BYTES as usize;
+        if end_of_log {
+            self.end = self.end.min(chunk.ofs + got as u32);
+        }
+
+        let mut added = false;
+        if got > 0 && !self.have[index] {
+            let start = chunk.ofs as usize;
+            let got = got.min(self.bytes.len() - start);
+            self.bytes[start..start + got].copy_from_slice(&chunk.data[..got]);
+            self.have[index] = true;
+            self.received += got as u32;
+            added = true;
+        }
+
+        (added, end_of_log || index + 1 == request.last)
+    }
+
+    /// `(received, total)`
+    fn progress(&self) -> (u32, u32) {
+        (self.received.min(self.end), self.end)
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        self.bytes.truncate(self.end as usize);
+        self.bytes
+    }
+}
+
+/// Requests byte ranges, not single chunks: a round trip per 90-byte chunk caps a SiK radio at
+/// ~300 B/s. The first request covers the whole log, then missing runs are re-requested.
+///
+/// A reply shorter than a full chunk is ArduPilot's end-of-log, which can come before the size
+/// `LOG_ENTRY` gave.
 async fn fetch_all_chunks(
     app: &AppHandle,
     connection: &Arc<dyn MavConnection<MavMessage> + Send + Sync>,
@@ -358,77 +412,70 @@ async fn fetch_all_chunks(
     size: u32,
     on_progress: &(dyn Fn(u32, u32) + Sync),
 ) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::with_capacity(size as usize);
-    let mut ofs: u32 = 0;
+    let mut log = LogAssembly::new(id, size);
     let mut last_emit = Instant::now();
+    let mut stalls = 0;
 
-    while ofs < size {
-        if is_cancelled(app, id) {
-            return Err(CANCELLED.to_string());
-        }
+    let (_sink, mut replies) = ChunkSinkGuard::install(app);
 
-        let chunk = fetch_chunk(app, connection, target, id, ofs).await?;
-        let got = (chunk.count as usize).min(chunk.data.len());
-        if got == 0 {
-            break; // ArduPilot signals end-of-log with a zero-count reply
-        }
-        bytes.extend_from_slice(&chunk.data[..got]);
-        ofs += got as u32;
-
-        // Paced to a few updates a second, plus always the final one so the
-        // UI reliably reaches 100% rather than stalling just short of it.
-        if ofs >= size || last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
-            let _ = app.emit("log-download-progress", DownloadProgress { id, received: ofs, total: size });
-            on_progress(ofs, size);
+    let mut report = |(received, total): (u32, u32), force: bool| {
+        if force || last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+            let _ = app.emit("log-download-progress", DownloadProgress { id, received, total });
+            on_progress(received, total);
             last_emit = Instant::now();
         }
-    }
+    };
 
-    Ok(bytes)
-}
-
-/// One `LOG_REQUEST_DATA`/`LOG_DATA` round trip, retried on timeout or on a
-/// reply that doesn't match the chunk actually asked for (a stale reply
-/// from an earlier retry, most likely) — up to `LOG_CHUNK_MAX_RETRIES`
-/// times before giving up.
-async fn fetch_chunk(
-    app: &AppHandle,
-    connection: &Arc<dyn MavConnection<MavMessage> + Send + Sync>,
-    target: (u8, u8),
-    id: u16,
-    ofs: u32,
-) -> Result<LogChunk, String> {
-    for _ in 0..LOG_CHUNK_MAX_RETRIES {
+    while let Some(request) = log.next_request() {
         if is_cancelled(app, id) {
             return Err(CANCELLED.to_string());
         }
 
-        let (tx, rx) = oneshot::channel();
-        *app.state::<LogsState>().pending_chunk.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
-
-        let request = LOG_REQUEST_DATA_DATA {
-            ofs,
-            count: LOG_CHUNK_BYTES,
+        let _ = connection.send_default(&MavMessage::LOG_REQUEST_DATA(LOG_REQUEST_DATA_DATA {
+            ofs: request.ofs,
+            count: request.count,
             id,
             target_system: target.0,
             target_component: target.1,
-        };
-        let _ = connection.send_default(&MavMessage::LOG_REQUEST_DATA(request));
+        }));
 
-        if let Ok(Ok(chunk)) = tokio::time::timeout(LOG_CHUNK_TIMEOUT, rx).await {
-            if chunk.id == id && chunk.ofs == ofs {
-                return Ok(chunk);
+        // Collect until the range's last chunk arrives, or silence if that one was lost.
+        let mut progressed = false;
+        while let Ok(reply) = tokio::time::timeout(LOG_STALL_TIMEOUT, replies.recv()).await {
+            // The sender lives in `_sink` for as long as this loop does.
+            let Some(chunk) = reply else { break };
+            if is_cancelled(app, id) {
+                return Err(CANCELLED.to_string());
+            }
+            let (added, done) = log.accept(&chunk, &request);
+            if added {
+                progressed = true;
+                report(log.progress(), false);
+            }
+            if done {
+                break;
+            }
+        }
+
+        if progressed {
+            stalls = 0;
+        } else {
+            stalls += 1;
+            if stalls >= LOG_STALL_MAX_RETRIES {
+                return Err(format!("timed out reading log {id} at offset {}", request.ofs));
             }
         }
     }
-    Err(format!("timed out reading log {id} at offset {ofs}"))
+
+    report(log.progress(), true);
+    Ok(log.finish())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A fresh, empty directory for one test, removed when the guard drops.
+    /// Removed when the guard drops.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -452,6 +499,98 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
         }
         (path.file_name().unwrap().to_string_lossy().to_string(), already_saved)
+    }
+
+    fn test_log(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i * 31 % 251) as u8).collect()
+    }
+
+    /// Answers like ArduPilot: back-to-back chunks, the one at the end of the log short (or
+    /// empty if past it).
+    fn serve(log: &[u8], id: u16, request: &RangeRequest) -> Vec<LogChunk> {
+        let real_end = log.len() as u32;
+        let remaining = request.count.min(real_end.saturating_sub(request.ofs));
+        let mut out = Vec::new();
+        let mut ofs = request.ofs;
+        loop {
+            let len = real_end.saturating_sub(ofs).min(LOG_CHUNK_BYTES) as usize;
+            let mut data = [0u8; 90];
+            data[..len].copy_from_slice(&log[ofs as usize..ofs as usize + len]);
+            out.push(LogChunk { ofs, id, count: len as u8, data });
+            ofs += LOG_CHUNK_BYTES;
+            if len < LOG_CHUNK_BYTES as usize || ofs >= request.ofs + remaining {
+                return out;
+            }
+        }
+    }
+
+    /// Drops every reply `drop(n)` picks, and delivers what was in flight when a wait ended
+    /// during the next one. Returns the bytes and the request count.
+    fn download_over(log: &[u8], reported_size: u32, drop: impl Fn(usize) -> bool) -> (Vec<u8>, usize) {
+        let id = 7;
+        let mut assembly = LogAssembly::new(id, reported_size);
+        let mut late: Vec<LogChunk> = Vec::new();
+        let mut sent = 0;
+        let mut requests = 0;
+
+        while let Some(request) = assembly.next_request() {
+            requests += 1;
+            assert!(requests < 1000, "download never finished");
+
+            let mut arriving: Vec<LogChunk> = std::mem::take(&mut late);
+            for chunk in serve(log, id, &request) {
+                sent += 1;
+                if !drop(sent) {
+                    arriving.push(chunk);
+                }
+            }
+            let mut arriving = arriving.into_iter();
+            for chunk in arriving.by_ref() {
+                if assembly.accept(&chunk, &request).1 {
+                    break;
+                }
+            }
+            late.extend(arriving);
+        }
+        (assembly.finish(), requests)
+    }
+
+    #[test]
+    fn a_clean_link_takes_one_request() {
+        let log = test_log(9_000);
+        let first = LogAssembly::new(7, 9_000).next_request();
+        assert_eq!(first, Some(RangeRequest { ofs: 0, count: 9_000, last: 100 }));
+
+        let (bytes, requests) = download_over(&log, 9_000, |_| false);
+        assert_eq!(bytes, log);
+        assert_eq!(requests, 1);
+    }
+
+    #[test]
+    fn dropped_replies_are_asked_for_again() {
+        // Not a multiple of 90, so the last chunk is short; every 7th reply is lost, including
+        // the first pass's last.
+        let log = test_log(10_000);
+        let (bytes, requests) = download_over(&log, 10_000, |n| n % 7 == 3 || n == 112);
+        assert_eq!(bytes, log);
+        assert!(requests > 1);
+    }
+
+    #[test]
+    fn a_log_shorter_than_its_entry_is_cut_at_the_real_end() {
+        let log = test_log(9_050);
+        let (bytes, _) = download_over(&log, 10_000, |n| n % 11 == 5);
+        assert_eq!(bytes, log);
+    }
+
+    #[test]
+    fn missing_runs_are_found_in_order() {
+        assert_eq!(next_missing_run(&[false; 5], 5), Some((0, 5)));
+        assert_eq!(next_missing_run(&[true, false, false, true, false], 5), Some((1, 3)));
+        assert_eq!(next_missing_run(&[true, true, true, true, false], 5), Some((4, 5)));
+        assert_eq!(next_missing_run(&[true, true, false, false], 2), None);
+        assert_eq!(next_missing_run(&[true; 4], 4), None);
+        assert_eq!(next_missing_run(&[], 0), None);
     }
 
     #[test]

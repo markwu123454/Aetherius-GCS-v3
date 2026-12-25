@@ -17,8 +17,7 @@ interface WaypointListProps {
     onRemove: (id: number) => void;
 }
 
-/** Sequence, position, altitude, speed override, and action type per waypoint.
- * Position itself is read-only here — edited by dragging markers on the map. */
+/** Position is read-only here; drag the markers to edit it. */
 export default function WaypointList({
     waypoints,
     onAltitudeChange,

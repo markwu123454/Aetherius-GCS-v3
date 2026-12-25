@@ -28,11 +28,10 @@ const STATUS_LABEL: Record<CalibrationStatus, string> = {
     unknown: "Unknown",
 };
 
-/** QGroundControl's own convention: green dot = complete, red dot =
- * incomplete, no dot at all = optional. `unknown` isn't one of QGC's states
- * (it always has a connected vehicle by the time this page is reachable) —
- * it gets a dim dot here rather than none, so "nothing read yet" doesn't
- * look identical to "nothing needed". */
+/**
+ * QGroundControl's convention: green complete, red incomplete, no dot optional. `unknown` gets
+ * a dim dot so it doesn't look optional.
+ */
 const STATUS_DOT: Record<CalibrationStatus, string | null> = {
     complete: "bg-state-ok",
     incomplete: "bg-state-danger",
@@ -44,25 +43,16 @@ function paramValue(live: Map<string, LiveParamEntry>, name: string): number | u
     return live.get(name)?.value;
 }
 
-// ArduPilot firmware defaults for every RC channel, straight out of QGC's
-// APMRadioComponent::setupComplete() comment.
+// ArduPilot's defaults, per QGC's `APMRadioComponent::setupComplete()`.
 const RC_MIN_DEFAULT = 1100;
 const RC_MAX_DEFAULT = 1900;
 const RC_TRIM_DEFAULT = 1500;
 const RCMAP_PARAMS = ["RCMAP_ROLL", "RCMAP_PITCH", "RCMAP_THROTTLE", "RCMAP_YAW"] as const;
 
 /**
- * Mirrors `APMRadioComponent::setupComplete()` from QGroundControl:
- *
- * 1. All four attitude axes must be mapped to a channel (RCMAP_* > 0).
- * 2. At least one of those channels must have had its MIN/MAX/TRIM changed
- *    away from ArduPilot's factory defaults (1100 / 1900 / 1500). If every
- *    mapped channel is still at the factory values the radio has never been
- *    calibrated.
- *
- * In practice RCMAP_* always ships >0 on ArduPilot (Roll=1 Pitch=2
- * Throttle=3 Yaw=4), so the real test is almost always just whether any
- * RC{n}_MIN/MAX/TRIM differs from the defaults.
+ * Mirrors QGC's `APMRadioComponent::setupComplete()`: all four axes mapped, and at least one
+ * with MIN/MAX/TRIM changed from the defaults. RCMAP_* ships mapped, so the second test usually
+ * decides.
  */
 function radioStatus(live: Map<string, LiveParamEntry>): CalibrationStatus {
     const channels: number[] = [];
@@ -84,12 +74,7 @@ function radioStatus(live: Map<string, LiveParamEntry>): CalibrationStatus {
     return "incomplete";
 }
 
-/**
- * Level horizon writes AHRS_TRIM_X and AHRS_TRIM_Y (roll and pitch offsets in
- * radians). Both default to 0.0 — which is also a valid result when the board
- * happens to be perfectly level — so zero-trims can't be distinguished from
- * "never calibrated". Any non-zero value is unambiguous: the procedure ran.
- */
+/** Zero trims are ambiguous (never calibrated, or perfectly level); non-zero means it ran. */
 function levelHorizonStatus(live: Map<string, LiveParamEntry>): CalibrationStatus {
     const trimX = paramValue(live, "AHRS_TRIM_X");
     const trimY = paramValue(live, "AHRS_TRIM_Y");
@@ -98,11 +83,8 @@ function levelHorizonStatus(live: Map<string, LiveParamEntry>): CalibrationStatu
 }
 
 /**
- * One compass instance (1-3), the same rule QGroundControl uses
- * (`APMSensorsComponent::compassSetupNeeded`): a `DEV_ID` of 0 means the
- * slot has no compass fitted at all; a `USE` of 0 means one is fitted but
- * the operator has switched it off; otherwise it's uncalibrated iff every
- * offset axis is still zero.
+ * QGC's rule (`compassSetupNeeded`): `DEV_ID` 0 is not fitted, `USE` 0 is switched off, and
+ * all-zero offsets are uncalibrated.
  */
 function compassStatus(
     live: Map<string, LiveParamEntry>,
@@ -123,12 +105,7 @@ function compassStatus(
     return {fitted: true, status: offsets.every((value) => value === 0) ? "incomplete" : "complete"};
 }
 
-/**
- * Every calibration this page could offer, for the connected vehicle's own
- * type. Frame setup, Servo output, and anything else that's a plain
- * parameter form rather than a calibration procedure lives on the Setup page
- * instead (see `SetupPage`), as does motor testing.
- */
+/** Plain parameter forms and motor testing are on the Setup page. */
 function buildItems(vehicleKind: VehicleKind | null, live: Map<string, LiveParamEntry>): CalibrationItem[] {
     const items: CalibrationItem[] = [];
 
@@ -141,9 +118,7 @@ function buildItems(vehicleKind: VehicleKind | null, live: Map<string, LiveParam
         {
             id: "gyro",
             label: "Gyroscope",
-            // Always green: ArduPilot re-runs gyro calibration automatically on
-            // every boot, so a valid calibration is always present. Manual
-            // calibration is only needed if the vehicle was disturbed at power-up.
+            // ArduPilot recalibrates the gyro on every boot.
             status: "complete",
         },
     );
@@ -156,9 +131,7 @@ function buildItems(vehicleKind: VehicleKind | null, live: Map<string, LiveParam
 
     for (const instance of [1, 2, 3] as const) {
         const {fitted, status} = compassStatus(live, instance);
-        // A slot nothing is plugged into isn't a calibration the operator has
-        // any use for — shown only while connected but still unread, so
-        // "unknown" doesn't read as a compass that's silently missing.
+        // Skip empty slots, but only once they've been read.
         if (!fitted && status !== "unknown") continue;
         items.push({
             id: `compass-${instance}`,
@@ -167,17 +140,14 @@ function buildItems(vehicleKind: VehicleKind | null, live: Map<string, LiveParam
         });
     }
 
-    // Pressure, motor interference (CompassMot) and airspeed calibration are
-    // left out until each has a working panel — a listed calibration with a
-    // dead button reads as broken.
+    // Pressure, CompassMot and airspeed calibration are omitted until they have working panels.
     items.push({
         id: "radio",
         label: "Radio",
         status: radioStatus(live),
     });
 
-    // ArduCopter only: Plane has no ESC calibration of its own, and heli
-    // builds compile it out — the parameter existing is the real test.
+    // ArduCopter only, and heli builds compile it out, so check that the param exists.
     if (vehicleKind === "multirotor" && live.has("ESC_CALIBRATION")) {
         items.push({
             id: "esc",
@@ -215,12 +185,6 @@ function SidebarRow({item, active, onSelect}: {item: CalibrationItem; active: bo
     );
 }
 
-/**
- * Accelerometer, gyroscope, level horizon, compass, radio and ESC — see
- * `buildItems`. Accelerometer/compass status mirrors
- * QGroundControl's own ArduPilot detection, read from the same live
- * parameter map the Parameters page uses.
- */
 export default function CalibrationPage() {
     const connection = useConnection();
     const vehicle = useVehicle();
@@ -233,17 +197,14 @@ export default function CalibrationPage() {
 
     const [selectedId, setSelectedId] = useState<string | null>(null);
     useEffect(() => {
-        // A fresh vehicle type (or the very first load) starts on its first
-        // item; a selection that's no longer in the list — e.g. a compass
-        // that stopped reporting — falls back the same way rather than
-        // pointing at nothing.
+        // Falls back to the first item when the selected one disappears.
         if (escActive && selectedId !== "esc" && items.some((item) => item.id === "esc")) {
             setSelectedId("esc");
         } else if (!items.some((item) => item.id === selectedId)) {
             setSelectedId(items[0]?.id ?? null);
         }
-        // Only re-run on the guide starting, not on every selection change —
-        // otherwise picking another item mid-calibration would snap back.
+        // Only when the guide starts; otherwise picking another item mid-calibration would snap
+        // back.
     }, [items, escActive]);
 
     const escPanel = (
@@ -259,8 +220,7 @@ export default function CalibrationPage() {
     );
 
     if (!connected) {
-        // ESC calibration takes the link down on purpose, more than once —
-        // keep the guide on screen rather than "No vehicle connected".
+        // ESC calibration drops the link on purpose, so keep the guide on screen.
         if (escActive) {
             return <div className="h-full w-full overflow-auto p-6">{escPanel}</div>;
         }

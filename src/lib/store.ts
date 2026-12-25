@@ -6,11 +6,8 @@ export interface Store<T> {
 }
 
 /**
- * A module-level store for state that must keep running whether or not any
- * component is mounted to look at it — a shared alternative to hand-rolling
- * `listeners`/`notify`/`snapshot` per store (see `consoleStore.ts`, the
- * pattern this generalizes). Pair with `useSyncExternalStore(store.subscribe,
- * store.getSnapshot)` to read it from React.
+ * For state that must keep running with no component mounted. Read it with
+ * `useSyncExternalStore(store.subscribe, store.getSnapshot)`.
  */
 export function createStore<T>(initial: T): Store<T> {
     let value = initial;

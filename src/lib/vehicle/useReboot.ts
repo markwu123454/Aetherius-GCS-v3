@@ -6,12 +6,6 @@ function message(error: unknown): string {
     return typeof error === "string" ? error : "Reboot failed";
 }
 
-/**
- * A reboot button's own state: whether the request is still waiting on the
- * vehicle's answer, and why it failed if it did. For pages that offer a
- * reboot (calibration, frame, servo setup) — the top bar's connection menu
- * has its own. See `rebootVehicle` for what the call does.
- */
 export function useReboot() {
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);

@@ -5,27 +5,35 @@ import {useSecondsSince} from "@/lib/useSecondsSince.ts";
 import {PrearmReason} from "@/lib/vehicle/vehicle.ts";
 import {TONE_TEXT} from "@/components/topmenu/StatusChip.tsx";
 
+/** `45s`, `2m 05s`, `1h 03m`. */
+function formatDuration(seconds: number): string {
+    if (seconds < 60) return `${seconds}s`;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    if (seconds < 3_600) return `${Math.floor(seconds / 60)}m ${pad(seconds % 60)}s`;
+    return `${Math.floor(seconds / 3_600)}h ${pad(Math.floor(seconds / 60) % 60)}m`;
+}
+
 function ReasonRow({reason}: {reason: PrearmReason}) {
+    const seenFor = useSecondsSince(reason.since);
     return (
-        <div className="border-b border-border-subtle/40 px-2 py-1.5 last:border-b-0">
-            <span className={`text-label ${TONE_TEXT.danger}`}>{reason.text}</span>
+        <div className="flex items-baseline gap-3 border-b border-border-subtle/40 px-2 py-1.5 last:border-b-0">
+            <span className={`min-w-0 flex-1 text-label ${TONE_TEXT.danger}`}>{reason.text}</span>
+            <span className="shrink-0 font-mono text-micro text-text-helper tabular-nums">
+                {seenFor === null ? "" : formatDuration(seenFor)}
+            </span>
         </div>
     );
 }
 
 function formatAge(seconds: number): string {
+    if (seconds <= 1) return "now";
     if (seconds < 60) return `${seconds}s ago`;
     return `${Math.round(seconds / 60)}m ago`;
 }
 
 /**
- * Shows ArduPilot's own `PreArm:` reasons — the actual output of its arming
- * logic — rather than any GCS-side reinterpretation of them. `SYS_STATUS`'s
- * per-sensor bitmask was considered for a second "Checks" section here, but
- * it answers a different question ("is this sensor chip alive") than arming
- * does ("do the checks pass"), and the two can visibly disagree — an
- * accelerometer can be healthy while still failing an inter-sensor
- * consistency check. Showing only the real reasons avoids that contradiction.
+ * Only ArduPilot's own `PreArm:` reasons. `SYS_STATUS`'s sensor bits answer a different
+ * question and can contradict them: a healthy accelerometer can still fail a consistency check.
  */
 export default function PrearmPanel() {
     const vehicle = useVehicle();
@@ -50,8 +58,8 @@ export default function PrearmPanel() {
                 >
                     {unknown ? "Unknown" : vehicle.prearmPass ? "Ready to arm" : "Not ready"}
                 </span>
-                {/* All reasons in a cycle arrive at once, so one shared
-                    "how fresh" readout here replaces a per-reason age. */}
+                {/* All reasons in a cycle arrive at once, so freshness is shared; each row
+                    shows how long it has been failing. */}
                 <span className="ml-auto text-micro text-text-helper tabular-nums">
                     {updateAge === null ? "No updates yet" : `Last update ${formatAge(updateAge)}`}
                 </span>

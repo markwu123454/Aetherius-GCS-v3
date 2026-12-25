@@ -1,2 +1,2 @@
-// Superseded — the Rust backend reads prearmCheckInterval and telemRateHz
-// directly from the tauri-plugin-store at connect time.
+// Superseded: the backend reads prearmCheckInterval and telemRateHz from the store at connect
+// time.

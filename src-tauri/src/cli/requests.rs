@@ -1,6 +1,5 @@
-//! Every CLI request this session, as the panel shows it. The backend owns
-//! this record; the panel renders whatever `cli-activity` events carry and
-//! answers approvals through `cli_resolve` / `cli_stop`.
+//! Every CLI request this session. The backend owns this record; the panel only renders
+//! `cli-activity` events and answers through `cli_resolve` / `cli_stop`.
 
 use std::{
     io::Write,
@@ -13,12 +12,10 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
-/// Most requests kept in memory; older finished ones drop off the panel
-/// (they're still in the history files).
+/// Older finished ones drop off the panel but stay in the history files.
 const MAX_RECORDS: usize = 300;
-/// Most streamed items kept per request.
 const MAX_ITEMS: usize = 500;
-/// Replies bigger than this are left out of the history file.
+/// Bigger replies are left out of the history file.
 const MAX_HISTORY_DATA: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -70,19 +67,17 @@ pub struct Record {
     pub category: String,
     pub state: RequestState,
     pub reason: Option<String>,
-    /// Milliseconds since the Unix epoch.
+    /// Unix milliseconds.
     pub started_at: u64,
     pub ended_at: Option<u64>,
-    /// What the panel shows for approval (`kind` says which layout).
+    /// `kind` says which layout the panel uses.
     pub approval: Option<Value>,
     pub progress: Option<Value>,
     pub items: Vec<Value>,
     /// `{ok, data, error}` once finished.
     pub result: Option<Value>,
-    /// Extra the panel draws that the CLI doesn't get, e.g. a full spectrum
-    /// behind `logs fft`'s peaks.
+    /// Panel-only extras, e.g. the full spectrum behind `logs fft`'s peaks.
     pub view: Option<Value>,
-    /// The caller's UTC offset, for showing its times the way it sees them.
     pub utc_offset_minutes: i32,
     #[serde(skip)]
     pub decision: Option<bool>,
@@ -151,7 +146,6 @@ impl Registry {
         id
     }
 
-    /// Changes one record and tells the panel.
     pub fn update(&self, app: &AppHandle, id: &str, change: impl FnOnce(&mut Record)) -> Option<Record> {
         let mut records = self.records.lock().unwrap_or_else(|e| e.into_inner());
         let record = records.iter_mut().find(|r| r.id == id)?;
@@ -200,8 +194,7 @@ impl Registry {
     }
 }
 
-/// `YYYY-MM-DD` for a UTC day count since 1970 (Howard Hinnant's
-/// civil-from-days).
+/// `days` since 1970 UTC, by Howard Hinnant's civil-from-days.
 fn civil_date(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -215,7 +208,6 @@ fn civil_date(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// `2026-11-13T14:02:11` in the caller's local time.
 pub fn iso_local(ms: u64, utc_offset_minutes: i32) -> String {
     let local = ms as i64 / 1000 + utc_offset_minutes as i64 * 60;
     let (y, m, d) = civil_date(local.div_euclid(86_400));
@@ -223,12 +215,10 @@ pub fn iso_local(ms: u64, utc_offset_minutes: i32) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60)
 }
 
-/// `14:02:11` in the caller's local time.
 pub fn clock_local(ms: u64, utc_offset_minutes: i32) -> String {
     iso_local(ms, utc_offset_minutes)[11..].to_string()
 }
 
-/// Appends a finished request to today's history file.
 pub fn append_history(dir: &Path, record: &Record) {
     if std::fs::create_dir_all(dir).is_err() {
         return;
@@ -246,7 +236,7 @@ pub fn append_history(dir: &Path, record: &Record) {
     }
 }
 
-/// Deletes history files older than `days`; `0` keeps everything.
+/// `0` keeps everything.
 pub fn prune_history(dir: &Path, days: u32) {
     if days == 0 {
         return;

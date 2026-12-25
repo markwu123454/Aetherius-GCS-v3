@@ -1,17 +1,8 @@
 import {GroupRelation} from "./groupRelations.ts";
 
 /**
- * Families that look the same on both ArduCopter and ArduPlane — numbered
- * channel/sensor/port instances, and the handful of real parent/sub-table
- * pairs common to both. A group this doesn't mention just stays flat; a
- * relation naming a group a given firmware doesn't have is silently skipped
- * by `buildGroupTree`, so this list doesn't need to be split per vehicle
- * just because a few of these happen to be Copter- or Plane-only in
- * practice.
- *
- * Ordering choices here (which variant is "the parent", how sub-instances
- * are ordered) are a first pass, not verified against ArduPilot's source —
- * edit freely as better judgment calls turn up.
+ * Families common to ArduCopter and ArduPlane. Groups a firmware lacks are skipped. Parent and
+ * ordering choices are a first pass, not checked against ArduPilot's source.
  */
 export const SHARED_GROUP_RELATIONS: GroupRelation[] = [
     {
@@ -83,9 +74,7 @@ export const SHARED_GROUP_RELATIONS: GroupRelation[] = [
     },
     {
         type: "sequential",
-        // Some instances are documented as e.g. both bare `PRX1` and `PRX1_`
-        // — likely two related but distinct parameter tables per sensor
-        // rather than a mistake, and not disambiguated further here.
+        // Some instances are documented as both `PRX1` and `PRX1_`, probably separate tables.
         label: "Proximity Sensors",
         members: ["PRX", "PRX1", "PRX1_", "PRX2", "PRX2_", "PRX3", "PRX3_", "PRX4", "PRX4_", "PRX5", "PRX5_"],
     },

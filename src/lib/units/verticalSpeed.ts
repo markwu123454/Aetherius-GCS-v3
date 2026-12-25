@@ -1,12 +1,4 @@
-/**
- * Vertical speed (climb rate) unit conversion + display — a separate
- * preference from `units/speed.ts`'s horizontal `speedUnit`, since real
- * aviation instruments show vertical speed in a different unit (ft/min)
- * than horizontal speed even when the panel is otherwise in knots or km/h.
- * Only two units exist in practice: metric m/s, and ft/min (the unit every
- * vertical speed indicator uses). No tape widget uses this — it's plain
- * text in the Telemetry panel's Climb row.
- */
+/** Separate from `speedUnit` because climb rate is conventionally shown in ft/min. */
 
 export type VerticalSpeedUnit = "mps" | "ftMin";
 

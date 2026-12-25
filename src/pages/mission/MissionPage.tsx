@@ -17,16 +17,12 @@ interface MissionFile {
     waypoints: Omit<Waypoint, "id">[];
 }
 
-/** Native save dialog, not a browser download link — this is a desktop app,
- * and a silent drop into the downloads folder (what the `<a download>` trick
- * used to do here) gives the operator no say over where the file lands.
- * Mirrors `ParametersPage`'s `handleSave`. */
 async function exportMission(waypoints: Waypoint[]): Promise<string | null> {
     const path = await saveDialog({
         defaultPath: "mission.json",
         filters: MISSION_FILE_FILTERS,
     });
-    if (!path) return null; // user cancelled
+    if (!path) return null;
     const payload: MissionFile = {
         version: 1,
         waypoints: waypoints.map(({id: _id, ...rest}) => rest),
@@ -35,12 +31,10 @@ async function exportMission(waypoints: Waypoint[]): Promise<string | null> {
     return path;
 }
 
-/** Native open dialog, mirroring `ParametersPage`'s `handleLoad`. Returns
- * `null` on cancel and throws on a malformed file so the caller can show it
- * as an error rather than swallowing it. */
+/** `null` on cancel; throws on a malformed file. */
 async function importMission(): Promise<Omit<Waypoint, "id">[] | null> {
     const path = await openDialog({multiple: false, filters: MISSION_FILE_FILTERS});
-    if (!path || Array.isArray(path)) return null; // user cancelled
+    if (!path || Array.isArray(path)) return null;
     const text = await readTextFile(path);
     const data = JSON.parse(text) as Partial<MissionFile>;
     if (data.version !== 1 || !Array.isArray(data.waypoints)) {
@@ -71,13 +65,7 @@ function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * The mission editor: its own full-screen map (not the docked `MapView`) so
- * building a draft never interferes with monitoring the live vehicle, plus a
- * sidebar for the waypoint list and the upload/start/clear controls. `mission`
- * is owned by `App.tsx`, not this page — see the wiring note there for why
- * (the TopBar menu's "Upload to Vehicle" needs to reach it too).
- */
+/** `mission` is owned by `App.tsx` because the top bar's "Upload to Vehicle" needs it too. */
 export default function MissionPage({mission}: MissionPageProps) {
     const [previewSpeed, setPreviewSpeed] = useState(10);
     const [fileError, setFileError] = useState<string | null>(null);
@@ -113,7 +101,6 @@ export default function MissionPage({mission}: MissionPageProps) {
                 <MissionMap mission={mission}/>
             </div>
             <div className="flex w-80 shrink-0 flex-col border-l border-border-subtle bg-layer-01">
-                {/* Toolbar */}
                 <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5">
                     <button
                         type="button"
@@ -150,7 +137,6 @@ export default function MissionPage({mission}: MissionPageProps) {
                     </div>
                 )}
 
-                {/* Waypoint list */}
                 <WaypointList
                     waypoints={mission.waypoints}
                     onAltitudeChange={mission.setAltitude}
@@ -159,7 +145,6 @@ export default function MissionPage({mission}: MissionPageProps) {
                     onRemove={mission.removeWaypoint}
                 />
 
-                {/* Stats */}
                 <div className="flex shrink-0 items-center gap-3 border-t border-border-subtle px-3 py-2 text-micro text-text-helper">
                     <span>{mission.waypoints.length} WP{mission.waypoints.length !== 1 ? "s" : ""}</span>
                     {mission.waypoints.length >= 2 && (
@@ -181,7 +166,6 @@ export default function MissionPage({mission}: MissionPageProps) {
                     )}
                 </div>
 
-                {/* Action buttons */}
                 <div className="flex shrink-0 flex-col gap-2 border-t border-border-subtle p-3">
                     {mission.uploadError && (
                         <span className="text-label text-state-danger">{mission.uploadError}</span>

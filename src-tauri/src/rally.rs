@@ -18,21 +18,14 @@ pub enum RallyEvent {
     Item(MISSION_ITEM_INT_DATA),
 }
 
-/// Holds the sender side of the channel for exactly one in-flight rally
-/// transfer.  Its emptiness is the "only one transfer at a time" lock — same
-/// shape as `fence::FenceState`.
+/// Empty means no transfer is running; it doubles as the one-at-a-time lock.
 #[derive(Default)]
 pub struct RallyState {
     tx: Mutex<Option<mpsc::UnboundedSender<RallyEvent>>>,
 }
 
-/// Tries to forward an event to an in-flight rally transfer.  Returns `true`
-/// if a transfer was active and consumed the event, `false` if nobody was
-/// waiting — the caller should then fall back to the next handler in line
-/// (`fence`, then `mission`; see `dispatch::route`), for the same reason
-/// `fence::try_forward` does: MAVLink 1 senders omit `mission_type`
-/// entirely, so routing by who's actively waiting is more reliable than
-/// routing by a field that may not be set.
+/// Returns `false` if no rally transfer is active; the caller then tries `fence`, then
+/// `mission`. See `fence::try_forward` for why.
 fn try_forward(app: &AppHandle, event: RallyEvent) -> bool {
     let state = app.state::<RallyState>();
     let guard = state.tx.lock().unwrap_or_else(|e| e.into_inner());
@@ -52,8 +45,7 @@ pub fn try_on_mission_request_int(app: &AppHandle, data: &MISSION_REQUEST_INT_DA
     try_forward(app, RallyEvent::Requested(data.seq))
 }
 
-// ArduPilot's exact variant can depend on firmware version — this legacy
-// message is handled defensively alongside MISSION_REQUEST_INT.
+// Some firmware versions send this instead of MISSION_REQUEST_INT.
 #[allow(deprecated)]
 pub fn try_on_mission_request(app: &AppHandle, data: &MISSION_REQUEST_DATA) -> bool {
     try_forward(app, RallyEvent::Requested(data.seq))
@@ -67,18 +59,13 @@ pub fn try_on_mission_item_int(app: &AppHandle, data: &MISSION_ITEM_INT_DATA) ->
     try_forward(app, RallyEvent::Item(data.clone()))
 }
 
-/// One rally point: an alternate RTL destination, alongside home. ArduPilot's
-/// own mission-item-protocol handler for `MAV_MISSION_TYPE_RALLY`
-/// (`MissionItemProtocol_Rally`) only ever reads/writes lat/lon/alt — the
-/// storage-level `break_alt`/`land_dir`/`flags` fields on its `RallyLocation`
-/// struct exist but aren't wired to any MAVLink field, so there is nothing
-/// else here to round-trip.
+/// An alternate RTL destination. ArduPilot's `break_alt`/`land_dir`/`flags` have no MAVLink
+/// field, so there's nothing else to round-trip.
 #[derive(Deserialize, Serialize, Clone)]
 pub struct RallyPoint {
     pub lat: f64,
     pub lon: f64,
-    /// Meters, relative to home — matches `MAV_FRAME_GLOBAL_RELATIVE_ALT`,
-    /// the frame ArduPilot itself sends rally points back in.
+    /// Meters, relative to home.
     pub alt: f32,
 }
 
@@ -89,10 +76,6 @@ impl Drop for ClearOnDrop {
     }
 }
 
-/// Uploads the full rally point set using the MAVLink MISSION protocol with
-/// `mission_type = MAV_MISSION_TYPE_RALLY`. Each point becomes a single
-/// `MAV_CMD_NAV_RALLY_POINT` item — no polygon-style grouping needed, unlike
-/// `fence::upload_fence`, since every point stands alone.
 #[tauri::command]
 pub async fn upload_rally(app: AppHandle, points: Vec<RallyPoint>) -> Result<(), String> {
     if points.is_empty() {
@@ -169,7 +152,6 @@ pub async fn upload_rally(app: AppHandle, points: Vec<RallyPoint>) -> Result<(),
     }
 }
 
-/// Downloads the rally points stored on the vehicle.
 #[tauri::command]
 pub async fn download_rally(app: AppHandle) -> Result<Vec<RallyPoint>, String> {
     let link = app.state::<LinkState>();

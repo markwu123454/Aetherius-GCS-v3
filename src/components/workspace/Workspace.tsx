@@ -10,10 +10,10 @@ import {Box, usePanelDrag} from "@/lib/workspace/usePanelDrag.ts";
 import {VehicleKind, VehiclePosition} from "@/lib/vehicle/vehicle.ts";
 import type {AirspaceState} from "@/lib/airspace/useAirspace.ts";
 
-/** Pointer travel before a press on a tab becomes a drag rather than a click. */
+/** Pointer travel before a press becomes a drag. */
 const DRAG_THRESHOLD = 4;
 
-/** Where a torn-off window sits under the pointer when the drag begins. */
+/** Where a torn-off window sits under the pointer. */
 const GRAB_OFFSET = {x: 56, y: 14};
 
 interface Armed {
@@ -24,12 +24,11 @@ interface Armed {
     offsetY: number;
     width: number;
     height: number;
-    /** Whether this panel can be left floating after a drag. Non-floatable
-     * panels are still draggable between docks but snap back to `sourceArea`
-     * if released over empty space. */
+    /**
+     * Non-floatable panels can be dragged between docks, but return to `sourceArea` if dropped
+     * over empty space.
+     */
     floatable: boolean;
-    /** The dock this panel came from — used to restore a non-floatable panel
-     * that is dropped outside any dock target. */
     sourceArea: DockArea;
 }
 
@@ -44,8 +43,7 @@ export default function Workspace({workspace, vehiclePosition, vehicleKind, airs
     const {state, actions, visible, flashSignal} = workspace;
     const shellRef = useRef<HTMLDivElement>(null);
     const armedRef = useRef<Armed | null>(null);
-    // Kept separately from `armedRef` so `onDrop` can read the source area
-    // after `armedRef` has already been cleared when the drag threshold fires.
+    // Separate because `armedRef` is cleared once the drag starts, before `onDrop` runs.
     const dragSourceRef = useRef<{area: DockArea; floatable: boolean} | null>(null);
 
     const onDrop = useCallback(
@@ -57,9 +55,6 @@ export default function Workspace({workspace, vehiclePosition, vehicleKind, airs
             } else if (source?.floatable) {
                 actions.float(panelId, box);
             } else {
-                // Non-floatable panel released over empty space — put it back
-                // where it came from rather than leaving it in a floating state
-                // it's never supposed to occupy.
                 actions.dock(panelId, source?.area ?? "bottom");
             }
         },
@@ -68,8 +63,6 @@ export default function Workspace({workspace, vehiclePosition, vehicleKind, airs
 
     const {drag, startDrag} = usePanelDrag(shellRef, {sizes: state.sizes, visible, onDrop});
 
-    // A press only becomes a drag once the pointer has actually travelled, so
-    // that tapping a tab still just selects it.
     useEffect(() => {
         const move = (event: PointerEvent) => {
             const armed = armedRef.current;
@@ -83,11 +76,8 @@ export default function Workspace({workspace, vehiclePosition, vehicleKind, airs
             dragSourceRef.current = {area: armed.sourceArea, floatable: armed.floatable};
 
             const shell = shellRef.current?.getBoundingClientRect();
-            // Float immediately so there is always a floating window for the
-            // drag system to track. For non-floatable panels this state is
-            // temporary — `onDrop` re-docks them if no target is hit. The
-            // floating window is hidden during the drag itself (see the
-            // `drag?.panelId` filter below), so no ghost flickers into view.
+            // The drag system needs a floating window to track. Non-floatable panels are
+            // re-docked by `onDrop`.
             actions.float(armed.panelId, {
                 x: shell ? event.clientX - shell.left - armed.offsetX : 0,
                 y: shell ? event.clientY - shell.top - armed.offsetY : 0,
@@ -127,11 +117,8 @@ export default function Workspace({workspace, vehiclePosition, vehicleKind, airs
             return;
         }
 
-        // Floatable panels use their last known floating size for the drag
-        // ghost — consistent with the window that appears if they're dropped
-        // in empty space. Non-floatable panels fall back to a reasonable
-        // preview size derived from their current dock dimension; the ghost
-        // only ever shows a title bar, so the exact size doesn't matter much.
+        // Floatable panels preview the size they'd have if dropped; for others only the title
+        // bar shows, so size barely matters.
         const size = panel.floatable
             ? (state.floatingSizes[panelId] ?? FLOATING_SIZE)
             : area === "bottom"
@@ -163,7 +150,7 @@ export default function Workspace({workspace, vehiclePosition, vehicleKind, airs
             width: win.width,
             height: win.height,
             floatable: true,
-            sourceArea: "bottom", // floating panels have no dock source; field is unused
+            sourceArea: "bottom", // unused for floating panels
         };
     };
 

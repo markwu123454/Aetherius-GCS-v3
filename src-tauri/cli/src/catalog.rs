@@ -1,11 +1,9 @@
-//! Every command, defined once. The CLI parses arguments and prints `help`
-//! from this; the app checks permissions against it.
+//! Every command, defined once: the CLI parses and prints `help` from this; the app checks
+//! permissions against it.
 
 use std::sync::OnceLock;
 
-/// The permission category a command falls under — the rows of
-/// Settings › CLI › Permissions. `Always` is allowed whatever the settings
-/// say (`help`, `requests`).
+/// The rows of Settings › CLI › Permissions. `Always` ignores the settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Reads,
@@ -62,7 +60,7 @@ pub struct OptDef {
     pub value: Option<&'static str>,
     /// `flag` for a plain flag, otherwise the value's type.
     pub kind: &'static str,
-    /// May be given more than once (or comma-separated); collected into a list.
+    /// Repeatable or comma-separated.
     pub repeat: bool,
     pub help: &'static str,
 }
@@ -74,7 +72,7 @@ pub struct CommandDef {
     pub summary: &'static str,
     pub description: &'static str,
     pub category: Category,
-    /// While armed applies to this command.
+    /// The "While armed" permission applies.
     pub while_armed: bool,
     pub needs_vehicle: bool,
     /// Prints items as they happen and runs until stopped.
@@ -87,7 +85,6 @@ pub struct CommandDef {
     pub example: &'static str,
     /// Reply `data` shape, in `shape.rs` notation.
     pub data: &'static str,
-    /// Streamed item shape, for commands that stream.
     pub item: Option<&'static str>,
 }
 

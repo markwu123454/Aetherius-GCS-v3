@@ -5,7 +5,6 @@ import {cssVar, drawPlayhead, prepareCanvas, toX} from "./draw.ts";
 
 const ROW_HEIGHT = 40;
 const LIST_HEIGHT = 220;
-/** Left padding between a message's tick and where its text starts. */
 const TEXT_PAD_PX = 4;
 
 function formatRelative(timeUs: number): string {
@@ -15,56 +14,38 @@ function formatRelative(timeUs: number): string {
     return `${m}:${s}`;
 }
 
-/** One message's slice of the row: its tick (if actually within the
- * visible window) and the horizontal span its text is allowed to draw
- * into, running from its own position up to wherever the *next* message
- * starts — so a message gets cut off by whichever one follows it, exactly
- * as far apart as they actually are at the current zoom level, not a
- * fixed character count. Consecutive segments always abut with no gap,
- * so every x position in the row belongs to exactly one message (or
- * none, before the first message the log ever has). */
+/**
+ * One message's slice of the row, from its tick to where the next message starts. Segments
+ * abut, so every x belongs to at most one message.
+ */
 interface Segment {
     event: TextEvent;
-    /** Where this message's own tick actually is — may be negative (off
-     * the left edge) for the one message whose tick precedes the visible
-     * window but whose text still has room to show, sticky-pinned at the
-     * row's left edge; see `buildSegments`. */
+    /**
+     * Negative for the message before the visible window, whose text is pinned to the left
+     * edge.
+     */
     tickX: number;
     tickVisible: boolean;
     textX0: number;
     textX1: number;
-    /** Full natural width of this message's text via `measureText` — how
-     * much room it needs to show completely, independent of how much
-     * `[textX0, textX1)` actually gives it. Filled in by the draw effect,
-     * which is the one place with a canvas context (and `ctx.font`
-     * already set) to measure with; `0` is a harmless placeholder before
-     * that runs once. */
+    /** Unclipped width; `0` until the draw effect measures it. */
     textWidth: number;
 }
 
-/** How much of a segment's text actually renders, and where that run of
- * pixels ends — clamped to whichever is smaller, the text's own natural
- * width or the room `[textX0, textX1)` leaves after the left padding. */
 function renderedTextEnd(seg: Segment): number {
     const room = Math.max(0, seg.textX1 - seg.textX0 - TEXT_PAD_PX);
     return seg.textX0 + TEXT_PAD_PX + Math.min(seg.textWidth, room);
 }
 
-/** True if the segment's full text didn't fit — any amount of clipping,
- * not just total invisibility. That's "covered": something real is
- * missing, whether it's the last three words or all of it. */
+/** Any clipping at all, not just total invisibility. */
 function isCovered(seg: Segment): boolean {
     return seg.textX1 - seg.textX0 - TEXT_PAD_PX < seg.textWidth;
 }
 
-/** Builds one segment per message that could have text visible in
- * `[startUs, endUs]` — every message inside that window, plus (if there
- * is one) the single message immediately before it. That last one is why
- * "the most recent past message" shows pinned at the left edge: its own
- * tick is off-screen, but its text segment still starts at `x = 0` and
- * runs until whatever comes next, the same rule every other segment
- * follows — not a special case, just this one segment's tick happening to
- * land left of the window. */
+/**
+ * Messages in `[startUs, endUs]`, plus the one just before, which stays pinned at the left
+ * edge.
+ */
 function buildSegments(sorted: TextEvent[], startUs: number, endUs: number, scale: {startUs: number; endUs: number; width: number}): Segment[] {
     let priorIdx = -1;
     let lo = 0;
@@ -99,12 +80,7 @@ function buildSegments(sorted: TextEvent[], startUs: number, endUs: number, scal
     });
 }
 
-/** The segment whose *visible footprint* — its tick plus however much of
- * its text actually rendered — contains `x`. Deliberately narrower than
- * "anywhere inside `[textX0, textX1)`": a segment's owned region can run
- * on well past where its text (or a too-short one's tick) actually ends,
- * and hovering that dead space between messages shouldn't surface a
- * tooltip for whichever segment technically owns the pixel. */
+/** Hits the tick and rendered text only, not the empty space after it. */
 function segmentIndexAt(segments: Segment[], x: number): number {
     for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
@@ -114,14 +90,10 @@ function segmentIndexAt(segments: Segment[], x: number): number {
     return -1;
 }
 
-/** The message at `x`, plus every message immediately before it whose text
- * got clipped in any way — walked back with no limit, since a burst can
- * be arbitrarily long (ArduPilot's own boot banner alone is a dozen-plus
- * messages within ~10ms of each other) and every one of them is still
- * real content worth surfacing, not just the ones that happened to have
- * enough space to be fully legible. Stops at the first preceding message
- * that *did* get its complete text rendered — that one's already fully
- * readable on its own, not something hidden behind the hovered one. */
+/**
+ * The message at `x`, plus the run of clipped messages right before it. Unlimited, since bursts
+ * can be long (ArduPilot's boot banner is a dozen-plus within ~10ms).
+ */
 function coveredChainAt(segments: Segment[], x: number): Segment[] {
     const idx = segmentIndexAt(segments, x);
     if (idx === -1) {
@@ -145,27 +117,15 @@ interface ConsoleRowProps {
 }
 
 /**
- * The STATUSTEXT/`MSG` track, pinned at the bottom of the row stack like a
- * caption track. Every message gets its own tick and its own inline text,
- * growing or shrinking with zoom just like every other row — a message's
- * text runs from its tick to wherever the next one starts and is clipped
- * there, so closely-spaced messages (ArduPilot's own boot banner is a
- * dozen-plus within ~10ms of each other) naturally show less text the
- * closer together they are, and more once you zoom in far enough to give
- * them room — rather than a fixed-width label that either always fits or
- * never does. The message most recently seen before the visible window
- * starts stays pinned at the left edge on the same rule (see
- * `buildSegments`), so scrubbing forward never loses context of what was
- * last said. Hovering any point still shows that point's message in full,
- * for whenever the clipped text isn't enough on its own.
+ * The `MSG` track. Each message's text is clipped where the next one starts, so zooming in
+ * reveals more; hovering shows it in full.
  */
 export default function ConsoleRow({events, startUs, endUs, playheadUs, onSeek}: ConsoleRowProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [expanded, setExpanded] = useState(false);
     const currentRef = useRef<HTMLButtonElement>(null);
     const [hover, setHover] = useState<{chain: Segment[]; cursorX: number; containerWidth: number} | null>(null);
-    // Rebuilt every draw, read by the hover/click handlers — hit-testing
-    // reuses the exact same segments the text was clipped against.
+    // Hit-testing reuses the segments from the last draw.
     const segmentsRef = useRef<Segment[]>([]);
 
     const sorted = useMemo(() => [...events].sort((a, b) => a.timeUs - b.timeUs), [events]);
@@ -201,9 +161,7 @@ export default function ConsoleRow({events, startUs, endUs, playheadUs, onSeek}:
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
 
-        // `textWidth` needs `ctx.font` already set to measure correctly,
-        // so it's filled in here rather than inside `buildSegments`, which
-        // has no canvas context of its own.
+        // Measured here because `ctx.font` must be set first.
         const segments = buildSegments(sorted, startUs, endUs, scale).map((seg) => ({
             ...seg,
             textWidth: ctx.measureText(seg.event.text).width,

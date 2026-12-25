@@ -26,14 +26,8 @@ const STATUS_TONE: Record<ParamDefaultStatus, string> = {
 const LEVEL_ROTATION = {roll: 0, pitch: 0};
 
 /**
- * Accelerometer calibration — the six-position sequence ArduPilot itself
- * drives (see `useAccelCalibration`), shown as two side-by-side 3D
- * viewports rather than QGroundControl's static per-position renders: one
- * shows the target pose, the other the vehicle's actual live attitude, with
- * a shared drag-to-orbit camera so the operator can rotate the view to match
- * however their vehicle is physically sitting on the desk once and then
- * directly compare shapes for every position, rather than mentally rotating
- * a fixed reference image six times.
+ * Shows the target pose beside the live attitude with a shared camera, so the operator can
+ * match the view to the vehicle on the desk once and then compare shapes.
  */
 export default function AccelCalibrationPanel({live}: AccelCalibrationPanelProps) {
     const vehicle = useVehicle();
@@ -44,13 +38,9 @@ export default function AccelCalibrationPanel({live}: AccelCalibrationPanelProps
     const status = paramDefaultStatus(live, ["INS_ACCOFFS_X", "INS_ACCOFFS_Y", "INS_ACCOFFS_Z"]);
     const targetRotation = calibration.step?.rotationDeg ?? LEVEL_ROTATION;
 
-    // Roll and pitch alone can't show a vehicle tipped past vertical: going
-    // over the top, ArduPilot's pitch turns back short of 90° while roll and
-    // yaw both jump 180°, so dropping yaw spun the model round to show its
-    // belly. The full attitude has no jump. Yaw counts from where the vehicle
-    // pointed when this panel first heard from it — re-taken on Calibrate,
-    // when it's sitting on the desk for the level step — so the model starts
-    // facing away like the target does.
+    // Yaw is needed: past vertical, roll and yaw both jump 180°, so without it the model would
+    // flip. Measured from the heading when Calibrate is pressed, so the model starts facing
+    // away like the target.
     const headingRef = useRef<number | null>(null);
     if (headingRef.current === null && vehicle.attitude) {
         headingRef.current = vehicle.attitude.yaw;
@@ -95,11 +85,7 @@ export default function AccelCalibrationPanel({live}: AccelCalibrationPanelProps
                 </div>
             )}
 
-            {/* "Your Vehicle" stays up whether or not a calibration is
-                running — the whole point is being able to eyeball the
-                vehicle's reported attitude at rest before starting and
-                after saving, not just during the wizard. "Target" joins it
-                only while a position is actually being asked for. */}
+            {/* Always shown, so the attitude can be checked at rest before and after. */}
             <div className="flex flex-wrap gap-4">
                 {calibration.calibrating && (
                     <OrientationViewport
@@ -155,12 +141,8 @@ export default function AccelCalibrationPanel({live}: AccelCalibrationPanelProps
                         {calibration.confirming ? "Confirming…" : "Next"}
                     </button>
 
-                    {/* ArduPilot has no MAVLink command to cancel an in-progress
-                        accel calibration (see `useAccelCalibration`) — its own
-                        state machine keeps running regardless of what the GCS
-                        sends, and a fresh start silently no-ops while the old
-                        one is still open. A reboot is the only real way out
-                        once this has started. */}
+                    {/* ArduPilot can't cancel an accel calibration, and a new start is
+                        ignored while one is open; only a reboot gets out. */}
                     <p className="text-label text-text-helper">
                         There's no way to cancel this once started — finish all six positions, or{" "}
                         <button

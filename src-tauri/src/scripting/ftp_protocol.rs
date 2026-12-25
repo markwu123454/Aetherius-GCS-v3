@@ -14,12 +14,10 @@ use tokio::sync::oneshot;
 use crate::link::LinkState;
 use super::local_fs::validate_relative_path;
 
-// MAVLink FTP: /APM/scripts on the vehicle.
-// Protocol: https://mavlink.io/en/services/ftp.html
-// `list_vehicle_dir_inner`'s entry parsing and `rename_vehicle_inner`'s
-// two-path payload are the two pieces here assembled from protocol memory
-// rather than tested against firmware — verify against SITL before trusting
-// either.
+// MAVLink FTP for /APM/scripts: https://mavlink.io/en/services/ftp.html
+//
+// UNVERIFIED against firmware: `list_vehicle_dir_inner`'s entry parsing and
+// `rename_vehicle_inner`'s two-path payload. Check in SITL first.
 
 const FTP_OP_TERMINATE_SESSION: u8 = 1;
 const FTP_OP_LIST_DIRECTORY: u8 = 3;
@@ -45,8 +43,7 @@ const FTP_ERROR_FILE_NOT_FOUND: u8 = 10;
 pub struct VehicleEntry {
     pub name: String,
     pub is_dir: bool,
-    /// File size from a live listing. `None` for folders and for entries
-    /// read back from the local cache, which doesn't keep sizes.
+    /// `None` for folders and entries from the local cache, which doesn't keep sizes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
 }
@@ -60,8 +57,7 @@ struct FtpRequest {
 }
 
 impl FtpRequest {
-    /// Packs the 12-byte FTP header (seq, session, opcode, size, offset) plus
-    /// `data` into the message's fixed 251-byte payload.
+    /// 12-byte header (seq, session, opcode, size, offset), then `data`.
     fn encode(&self) -> [u8; 251] {
         let mut payload = [0u8; 251];
         payload[0..2].copy_from_slice(&self.seq_number.to_le_bytes());
@@ -76,8 +72,7 @@ impl FtpRequest {
 
 struct FtpReply {
     opcode: u8,
-    /// The opcode of the request this replies to — how a reply is matched to
-    /// what was asked, since `on_ftp_reply` has no other context to go on.
+    /// The opcode this replies to; the only way to match a reply to its request.
     req_opcode: u8,
     session: u8,
     data: Vec<u8>,
@@ -95,10 +90,8 @@ impl FtpReply {
     }
 }
 
-/// One outstanding FTP request at a time — this client never pipelines
-/// requests, so a single slot is enough. `busy` guards the whole multi-request
-/// operations (upload, download, a paginated directory listing) built on top
-/// of that one slot, so two of them can't race on it.
+/// Requests are never pipelined, so one slot is enough. `busy` guards whole multi-request
+/// operations.
 #[derive(Default)]
 pub struct FtpState {
     pending: Mutex<Option<oneshot::Sender<FtpReply>>>,
@@ -110,8 +103,6 @@ fn next_seq(app: &AppHandle) -> u16 {
     app.state::<FtpState>().next_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Every `FILE_TRANSFER_PROTOCOL` reply lands here, the same way
-/// `commands::on_ack` handles `COMMAND_ACK` — wired in from `dispatch.rs`.
 pub fn on_ftp_reply(app: &AppHandle, data: &FILE_TRANSFER_PROTOCOL_DATA) {
     let reply = FtpReply::decode(&data.payload);
     if let Some(sender) = app.state::<FtpState>().pending.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -150,9 +141,7 @@ fn nak_code(reply: &FtpReply) -> Option<u8> {
     (reply.opcode == FTP_OP_NAK).then(|| reply.data.first().copied().unwrap_or(0))
 }
 
-/// For requests where any Nak is a hard failure — everything except
-/// `list_vehicle_dir_inner` and the read loop in `read_vehicle_file_bytes`,
-/// which use EOF (a specific Nak code) as a normal end-of-data signal.
+/// Not for listings or reads, where an EOF Nak is the normal end of data.
 fn expect_ack(reply: FtpReply) -> Result<FtpReply, String> {
     if let Some(code) = nak_code(&reply) {
         return Err(format!("vehicle rejected the request (FTP error {code})"));
@@ -234,10 +223,7 @@ pub(super) async fn list_vehicle_dir_inner(app: &AppHandle, path: String) -> Res
             return Err(format!("vehicle rejected the directory listing (FTP error {code})"));
         }
 
-        // Entries are NUL-separated, each prefixed with a type character:
-        // 'D' for a subdirectory, 'F' for a file (name and size, tab
-        // separated). Anything else is skipped rather than treated as an
-        // error.
+        // NUL-separated entries: 'D' + name, or 'F' + name, tab, size. Skip anything else.
         let mut received = 0;
         for raw in reply.data.split(|&b| b == 0) {
             if raw.is_empty() {
@@ -280,8 +266,7 @@ pub(super) async fn read_vehicle_file_bytes(
         .ok_or_else(|| "vehicle rejected the request (FTP error 10)".to_string())
 }
 
-/// Reads a file, or `None` if the vehicle says there's no such file — for
-/// callers that treat a missing file as an answer rather than a failure.
+/// `None` if the vehicle says there's no such file.
 pub(super) async fn read_vehicle_file_opt(
     app: &AppHandle,
     connection: &Arc<dyn MavConnection<MavMessage> + Send + Sync>,
@@ -408,7 +393,7 @@ pub(super) async fn rename_vehicle_inner(app: &AppHandle, old_path: String, new_
     validate_relative_path(&old_path)?;
     validate_relative_path(&new_path)?;
     let (connection, target) = vehicle_link(&app)?;
-    // Rename's request data is both paths, NUL-separated, in one payload.
+    // Both paths in one payload, NUL-separated.
     let mut data = vehicle_path(&old_path).into_bytes();
     data.push(0);
     data.extend(vehicle_path(&new_path).into_bytes());

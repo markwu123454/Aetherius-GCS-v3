@@ -18,9 +18,7 @@ const PWM_TYPE_BRUSHED = 3;
 
 type StepState = "pending" | "active" | "done";
 
-/** Where each guide step sits in the procedure, for deriving its state from
- * the current phase. `idle` covers both steps that happen before the
- * calibration flag is set. */
+/** `idle` covers both steps before the calibration flag is set. */
 const PHASE_ORDER: EscPhase[] = [
     "idle",
     "powerOff",
@@ -38,8 +36,7 @@ function stepState(phase: EscPhase, step: EscPhase): StepState {
     return current > own ? "done" : current === own ? "active" : "pending";
 }
 
-/** Output types ESC calibration doesn't apply to, with why — `null` when it
- * does apply (Normal, OneShot, OneShot125, PWMRange, PWMAngle). */
+/** Why ESC calibration doesn't apply, or `null` when it does. */
 export function escCalibrationNotNeeded(pwmType: number | undefined): string | null {
     if (pwmType === undefined) return null;
     if (pwmType === PWM_TYPE_BRUSHED) return "Brushed motors don't use ESC calibration.";
@@ -57,8 +54,8 @@ function GuideStep({n, title, state, children}: {n: number; title: string; state
                 <span className={`flex-1 text-label ${tone} ${state === "active" ? "font-semibold" : ""}`}>{title}</span>
                 {state === "done" && <span className="text-micro text-state-ok">Done</span>}
             </div>
-            {/* Shown from the start so the whole procedure can be read ahead;
-                each step's controls are only enabled once it's reached. */}
+            {/* All steps are shown so the procedure can be read ahead; controls enable as
+                each is reached. */}
             {children && <div className="ml-7 flex flex-col gap-2">{children}</div>}
         </li>
     );
@@ -122,23 +119,19 @@ function ModeChoice({value, disabled, onChange}: {value: EscMode; disabled: bool
 interface EscCalibrationPanelProps {
     live: Map<string, LiveParamEntry>;
     connected: boolean;
-    /** The transport itself is gone (e.g. USB unplugged) — the vehicle can't
-     * come back on its own; only reconnecting brings it back. */
+    /** The transport is gone (e.g. USB unplugged), so only reconnecting helps. */
     linkLost: boolean;
     armed: boolean;
-    /** `null` while the radio's calibration state can't be read yet. */
+    /** `null` while it can't be read yet. */
     radioCalibrated: boolean | null;
-    /** Parameter count the vehicle reported for the current download, `null`
-     * until it has. */
+    /** `null` until the current download reports a count. */
     paramsTotal: number | null;
     onSet: (name: string, value: number) => Promise<number>;
 }
 
 /**
- * Step-by-step guide for ArduCopter's ESC calibration, automatic or with the
- * throttle stick passed through. Progress lives in `escCalibration.ts`, not
- * here — see there for the two modes and why most steps are ticked by hand
- * rather than detected.
+ * Progress lives in `escCalibration.ts`; see there for the modes and why most steps are ticked
+ * by hand.
  */
 export default function EscCalibrationPanel({
     live,
@@ -166,8 +159,7 @@ export default function EscCalibrationPanel({
     const ready = connected && !armed && radioCalibrated === true && propsRemoved;
 
     const safetyDefault = live.get("BRD_SAFETY_DEFLT")?.value;
-    // Turned on earlier (another session, or before an app restart) — pick
-    // the guide up at the power-off step rather than offering to set it again.
+    // Already set (another session, or before an app restart): resume at the power-off step.
     useEffect(() => {
         const pending = escModeFromParam(escCalValue);
         if (phase === "idle" && pending !== null && connected) {
@@ -175,8 +167,7 @@ export default function EscCalibrationPanel({
         }
     }, [phase, escCalValue, connected, safetyDefault]);
 
-    // Only trusted once the store has re-downloaded since the final power-up —
-    // see `paramsFresh` in escCalibration.ts.
+    // See `paramsFresh` in escCalibration.ts.
     const paramsLoaded = esc.paramsFresh && paramsComplete;
 
 

@@ -1,6 +1,3 @@
-//! Turns a command line into a catalog command plus its arguments, keyed
-//! the way the app expects them in `Request::args`.
-
 use serde_json::{Map, Value};
 
 use crate::catalog::{self, CommandDef};
@@ -108,8 +105,7 @@ pub fn parse(argv: &[String]) -> Result<Parsed, String> {
         },
     };
 
-    // Drop the command words themselves (they're the first `consumed`
-    // non-option tokens), keeping everything else in order.
+    // The command words are the first `consumed` non-option tokens.
     let mut skipped = 0;
     let mut tokens: Vec<String> = Vec::new();
     for token in rest {

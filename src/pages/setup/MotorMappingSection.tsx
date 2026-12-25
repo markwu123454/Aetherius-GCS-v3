@@ -8,16 +8,15 @@ import FrameDiagram from "@/components/FrameDiagram.tsx";
 interface MotorMappingSectionProps {
     live: Map<string, LiveParamEntry>;
     onSet: (name: string, value: number) => Promise<number>;
-    /** `SERVOx_FUNCTION`'s option list from the param sheet — where each
-     * `MotorN`'s numeric value and every output's function label come from. */
+    /** `SERVOx_FUNCTION`'s options from the param sheet. */
     functionValues: ParamOption[];
-    /** `FRAME_CLASS`'s option list, for naming the frame. */
+    /** `FRAME_CLASS`'s options. */
     frameClassValues: ParamOption[];
     outputCount: number;
     onFunctionChanged: () => void;
 }
 
-/** "Motor1" → "Motor 1"; everything else as the param sheet labels it. */
+/** "Motor1" → "Motor 1" */
 function prettyFunction(label: string): string {
     return label.replace(/^Motor(\d+)$/, "Motor $1");
 }
@@ -34,8 +33,7 @@ function SpinChip({motor}: {motor: MotorPosition}) {
     return <span className={`${chip} text-text-primary`}>{motor.spin}</span>;
 }
 
-/** `MotorN` → its `SERVOx_FUNCTION` value, read off the function list's own
- * labels. */
+/** `MotorN` → its `SERVOx_FUNCTION` value. */
 export function motorFunctionValues(functionValues: ParamOption[]): Map<number, number> {
     const map = new Map<number, number>();
     for (const o of functionValues) {
@@ -48,18 +46,16 @@ export function motorFunctionValues(functionValues: ParamOption[]): Map<number, 
 interface MotorCardProps {
     layout: FrameLayout;
     motor: MotorPosition;
-    /** This motor's `SERVOx_FUNCTION` value, when the param sheet has it. */
+    /** Undefined if the param sheet doesn't have it. */
     fn: number | undefined;
     hot: boolean;
-    /** Outlined as a problem — a motor no output drives. */
+    /** For a motor no output drives. */
     warn?: boolean;
     onHot: (motor: number | null) => void;
-    /** The output picker or readout along the bottom. */
+    /** The output picker or readout. */
     children: ReactNode;
 }
 
-/** One motor of a frame: where it sits, which way it spins, and (via
- * `children`) which output drives it. */
 export function MotorCard({layout, motor, fn, hot, warn = false, onHot, children}: MotorCardProps) {
     return (
         <div
@@ -101,14 +97,8 @@ export function MotorCard({layout, motor, fn, hot, warn = false, onHot, children
 }
 
 /**
- * The frame-aware view of the same `SERVOx_FUNCTION` params the output list
- * below edits: one card per `MotorN` the vehicle's frame uses, named for
- * where it sits, with the output it's on. Picking an output that already
- * holds something swaps the two, so fixing a crossed pair of ESC leads is one
- * change instead of two and nothing silently ends up on no output.
- *
- * Only for frames ArduPilot publishes a fixed motor layout for — see
- * motorLayouts.ts for which, and why the rest are left to the output list.
+ * Edits the same `SERVOx_FUNCTION` params as the output list below. Picking an occupied output
+ * swaps the two, so nothing ends up unassigned. Only for frames in motorLayouts.ts.
  */
 export default function MotorMappingSection({live, onSet, functionValues, frameClassValues, outputCount, onFunctionChanged}: MotorMappingSectionProps) {
     const [hot, setHot] = useState<number | null>(null);
@@ -166,9 +156,7 @@ export default function MotorMappingSection({live, onSet, functionValues, frameC
         void writeAll(writes);
     };
 
-    // ArduPilot's own default wiring: MotorN on output N. Stray copies of the
-    // frame's motor functions elsewhere are cleared so no motor ends up on
-    // two outputs.
+    // MotorN on output N, clearing stray copies so no motor ends up on two outputs.
     const defaultWrites = (): [number, number][] => {
         if (!layout) return [];
         const writes: [number, number][] = [];
@@ -276,11 +264,9 @@ export default function MotorMappingSection({live, onSet, functionValues, frameC
                                         >
                                             {assigned ? "Servo output" : "Not assigned"}
                                         </label>
-                                        {/* The closed picker shows just the output number; the
-                                            open list names what's on every output. A native select
-                                            can't show its value differently from its option, so a
-                                            styled face sits under a transparent select that still
-                                            takes every click and key. */}
+                                        {/* A native select can't show its value differently
+                                            from its option, so a styled face sits under a
+                                            transparent select. */}
                                         <div className="group relative">
                                             <span
                                                 aria-hidden="true"

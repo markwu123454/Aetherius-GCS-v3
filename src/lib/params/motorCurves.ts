@@ -1,10 +1,6 @@
 /**
- * ArduPilot's own throttle → PWM math, ported so Motors setup can draw what
- * the firmware will actually output for a given input. Each function names
- * the firmware function it mirrors (ArduPilot master, AP_Motors,
- * SRV_Channel, RC_Channel, ArduCopter/mode.cpp, ArduPlane/quadplane.cpp).
- * Battery voltage and air density compensation are left out: both scale the
- * curve at runtime from live sensor data, not from a parameter alone.
+ * ArduPilot's throttle → PWM math, ported from master; each function names its source. Leaves
+ * out battery voltage and air density compensation, which depend on live sensor data.
  */
 
 const clamp = (value: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, value));
@@ -14,16 +10,17 @@ function expoCurve(alpha: number, x: number): number {
     return (1 - alpha) * x + alpha * x * x * x;
 }
 
-/** The pilot's throttle channel: `RCn_MIN`/`RCn_MAX`/`RCn_DZ` for `RCMAP_THROTTLE`'s n. */
+/** `RCn_MIN`/`RCn_MAX`/`RCn_DZ` for `RCMAP_THROTTLE`'s n. */
 export interface RcThrottle {
     min: number;
     max: number;
     deadZone: number;
 }
 
-/** `RC_Channel::pwm_to_range_dz`, normalised to 0–1. `stick` is the fraction
- * of physical travel from `min` to `max`; the dead zone only trims the
- * bottom of that travel. */
+/**
+ * `RC_Channel::pwm_to_range_dz`, normalised to 0–1. `stick` is the fraction of travel from
+ * `min` to `max`.
+ */
 export function stickToControl(stick: number, rc: RcThrottle): number {
     const pwm = rc.min + clamp(stick, 0, 1) * (rc.max - rc.min);
     const low = rc.min + rc.deadZone;
@@ -31,8 +28,10 @@ export function stickToControl(stick: number, rc: RcThrottle): number {
     return (pwm - low) / (rc.max - low);
 }
 
-/** Copter `Mode::get_pilot_desired_throttle` (Stabilize/Acro): bends the
- * stick so mid travel lands on `MOT_THST_HOVER`. */
+/**
+ * Copter `Mode::get_pilot_desired_throttle` (Stabilize/Acro): mid stick lands on
+ * `MOT_THST_HOVER`.
+ */
 export function copterStickThrottle(stick: number, rc: RcThrottle, hover: number): number {
     const control = stickToControl(stick, rc);
     let mid = stickToControl(0.5, rc);
@@ -42,8 +41,10 @@ export function copterStickThrottle(stick: number, rc: RcThrottle, hover: number
     return s * (1 - expo) + expo * s * s * s;
 }
 
-/** QuadPlane `get_pilot_throttle` (QStabilize/QAcro) through AP_Math
- * `throttle_curve`, `Q_THROTTLE_EXPO` as `expo`. */
+/**
+ * QuadPlane `get_pilot_throttle` (QStabilize/QAcro) via AP_Math `throttle_curve`; `expo` is
+ * `Q_THROTTLE_EXPO`.
+ */
 export function quadplaneStickThrottle(stick: number, rc: RcThrottle, hover: number, expo: number): number {
     const input = stickToControl(stick, rc);
     if (!(expo > 0)) return input;
@@ -53,7 +54,6 @@ export function quadplaneStickThrottle(stick: number, rc: RcThrottle, hover: num
     return input < 0.5 ? hover * (expoCurve(alpha, t) + 1) : hover + (1 - hover) * expoCurve(alpha2, t);
 }
 
-/** The multirotor motor params that shape thrust → PWM. */
 export interface MotorCurveParams {
     pwmMin: number;
     pwmMax: number;
@@ -62,9 +62,10 @@ export interface MotorCurveParams {
     thrustExpo: number;
 }
 
-/** `Thrust_Linearization::thrust_to_actuator` with compensation at 1.0:
- * inverts thrust = (1 − e)·u + e·u², then squeezes the result between
- * `SPIN_MIN` and `SPIN_MAX`. */
+/**
+ * `Thrust_Linearization::thrust_to_actuator` with compensation at 1.0: inverts thrust = (1 −
+ * e)·u + e·u², then scales into `SPIN_MIN`..`SPIN_MAX`.
+ */
 export function thrustToActuator(thrust: number, p: MotorCurveParams): number {
     const t = clamp(thrust, 0, 1);
     const e = clamp(p.thrustExpo, -1, 1);
@@ -89,11 +90,10 @@ export interface ServoRange {
     reversed: boolean;
 }
 
-/** A scaled output's PWM through its own SERVOx params:
- * `SRV_Channel::pwm_from_range` for `percent` over 0–100, or
- * `pwm_from_angle` over ±100 with trim as zero when `angle`. Plane throttle
- * goes through it (as an angle once `THR_MIN` is negative), and so do
- * multirotor motors under PWMRange/PWMAngle. */
+/**
+ * `SRV_Channel::pwm_from_range` (0–100), or `pwm_from_angle` (±100, trim as zero) when `angle`.
+ * Used by Plane throttle and by motors under PWMRange/PWMAngle.
+ */
 export function servoOutputPwm(percent: number, range: ServoRange, angle: boolean): number {
     if (!angle) {
         if (range.max <= range.min) return range.min;

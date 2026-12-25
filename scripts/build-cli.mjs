@@ -1,12 +1,9 @@
 /**
- * Builds aetherius-cli and copies it to src-tauri/binaries/ under the name
- * Tauri's `bundle.externalBin` expects (`aetherius-cli-<target triple>.exe`),
- * so the installer ships it next to the app.
+ * Builds aetherius-cli into src-tauri/binaries/ under the name Tauri's `bundle.externalBin`
+ * expects. Runs before both `tauri dev` and `tauri build`, which fail if it's missing.
  *
- * Runs before both `tauri dev` and `tauri build`: Tauri copies external
- * binaries on every build and fails if one is missing. The Tauri CLI sets
- * TAURI_ENV_TARGET_TRIPLE and TAURI_ENV_DEBUG for these commands; run on its
- * own, this builds a release binary for this machine.
+ * The Tauri CLI sets TAURI_ENV_TARGET_TRIPLE and TAURI_ENV_DEBUG; without them this is a
+ * release build for this machine.
  */
 import {execFileSync} from "node:child_process";
 import {copyFileSync, mkdirSync} from "node:fs";

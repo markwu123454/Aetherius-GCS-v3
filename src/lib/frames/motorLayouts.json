@@ -4,7 +4,7 @@
   "https://raw.githubusercontent.com/ArduPilot/ardupilot_wiki/master/scripts/motor_diagram_data/AP_Motors_display.json",
   "data/frames/*.svg (stacking order, validation)"
  ],
- "fetchedAt": "2026-09-29",
+ "fetchedAt": "2026-11-28",
  "defaultTypeClasses": [
   5,
   7,

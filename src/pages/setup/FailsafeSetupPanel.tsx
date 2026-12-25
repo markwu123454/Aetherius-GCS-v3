@@ -13,8 +13,6 @@ interface EnumOption {
     label: string;
 }
 
-// ── Shared action enum for most failsafe responses ─────────────────────────
-
 const COPTER_ACTION: EnumOption[] = [
     {value: 0, label: "None — do nothing"},
     {value: 1, label: "Land"},
@@ -60,9 +58,7 @@ const CRASH_CHECK: EnumOption[] = [
     {value: 2, label: "Disarm + disable motor output"},
 ];
 
-// ── Row components ─────────────────────────────────────────────────────────
-
-/** The line under a row's label, when there's anything the label can't say. */
+/** For what the label can't say. */
 function RowHint({description, recommended}: {description?: string; recommended?: string}) {
     const parts = [description, recommended && `Recommended: ${recommended}`].filter(Boolean);
     if (parts.length === 0) return null;
@@ -218,8 +214,6 @@ function NumberRow({label, description, param, unit, min, max, step, decimals, r
     );
 }
 
-// ── Section wrapper ────────────────────────────────────────────────────────
-
 function Section({title, description, children}: {title: string; description?: string; children: React.ReactNode}) {
     return (
         <section className="flex flex-col gap-2">
@@ -233,8 +227,6 @@ function Section({title, description, children}: {title: string; description?: s
         </section>
     );
 }
-
-// ── Panel ──────────────────────────────────────────────────────────────────
 
 export default function FailsafeSetupPanel({live, onSet, firmware}: FailsafeSetupPanelProps) {
     const isCopter = firmware === "ArduCopter";

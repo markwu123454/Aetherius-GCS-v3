@@ -1,15 +1,8 @@
-/**
- * One 2-axis stick position, drawn the same way `RadioStickDiagram` (the
- * calibration wizard's cue diagram) draws a stick — same bezel, crosshair,
- * and dot styling — so a joystick reads the same visual language everywhere
- * in the app. That one only ever shows a single fixed extreme; this one
- * takes a continuous `-1..1` position on each axis instead.
- */
+/** Styled like `RadioStickDiagram`; axes are `-1..1`. */
 export default function StickBall({x, y}: {x: number | null; y: number | null}) {
     const active = x !== null && y !== null;
     const cx = 50 + (x ?? 0) * 32;
-    // SVG y grows downward — "up"/positive on the vertical axis has to move
-    // the dot to a smaller y, same sign flip `RadioStickDiagram` applies.
+    // SVG y grows downward.
     const cy = 50 - (y ?? 0) * 32;
 
     return (

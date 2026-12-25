@@ -4,9 +4,8 @@ version = "0.1.0"
 description = "Command-line client for a running Aetherius GCS"
 edition = "2021"
 
-# The library half is the single definition of every command (names,
-# arguments, permission categories, reply shapes) and of the wire protocol.
-# The app depends on it so the control server and the CLI can't disagree.
+# The app depends on the library half, so its control server and the CLI share one command
+# catalog and protocol.
 [lib]
 name = "aetherius_cli"
 path = "src/lib.rs"

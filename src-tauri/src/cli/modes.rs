@@ -1,5 +1,4 @@
-//! Flight mode names by `custom_mode`, for `status` and for MODE records in
-//! logs. Same tables as the frontend's `src/lib/vehicle/modes.ts`.
+//! Flight mode names by `custom_mode`. Keep in sync with `src/lib/vehicle/modes.ts`.
 
 pub fn copter(mode: u32) -> Option<&'static str> {
     Some(match mode {
@@ -59,11 +58,12 @@ pub fn plane(mode: u32) -> Option<&'static str> {
         23 => "QACRO",
         24 => "THERMAL",
         25 => "LOITER ALT QLAND",
+        26 => "AUTOLAND",
+        27 => "GLIDE",
         _ => return None,
     })
 }
 
-/// The mode's name for a copter (`plane == false`) or plane, or its number.
 pub fn name(plane_vehicle: bool, mode: u32) -> String {
     let found = if plane_vehicle { plane(mode) } else { copter(mode) };
     found.map(str::to_string).unwrap_or_else(|| format!("MODE {mode}"))

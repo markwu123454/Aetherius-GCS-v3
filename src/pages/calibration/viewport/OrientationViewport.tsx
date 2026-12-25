@@ -9,21 +9,11 @@ interface OrientationViewportProps {
     label: string;
     vehicleKind: VehicleKind | null;
     rotationDeg: PlaneRotationDeg;
-    /** Shared camera azimuth, radians — lifted to the parent panel so
-     * dragging either viewport spins both in lockstep. */
+    /** Radians. Lifted to the parent so both viewports turn together. */
     viewYaw: number;
     onViewYawChange: (yaw: number) => void;
 }
 
-/**
- * One 3D viewport: the vehicle model rendered at `rotationDeg`, with a
- * drag-to-orbit camera. Two of these sit side by side in
- * `AccelCalibrationPanel` — the target pose and the vehicle's live
- * telemetry-driven pose — sharing `viewYaw` so rotating one to match how the
- * operator is physically holding their vehicle rotates both together,
- * turning the comparison into a direct shape match instead of a mental
- * rotation exercise.
- */
 export default function OrientationViewport({label, vehicleKind, rotationDeg, viewYaw, onViewYawChange}: OrientationViewportProps) {
     const drag = useOrbitDrag(viewYaw, onViewYawChange);
 

@@ -10,8 +10,7 @@ import {
 } from "@/lib/console/console.ts";
 import {clearConsole, getConsoleSnapshot, subscribeConsole} from "@/lib/console/consoleStore.ts";
 
-/** How close to the bottom still counts as "following". Anything less and a
- * one-pixel rounding difference would silently stop autoscroll. */
+/** How close to the bottom counts as following; rounding would otherwise stop autoscroll. */
 const AUTOSCROLL_SLACK_PX = 24;
 
 export default function ConsolePanel() {
@@ -34,16 +33,13 @@ export default function ConsolePanel() {
         );
     }, [entries, visibleLevels, query]);
 
-    // Before paint, not after: scrolling in a passive effect lets the browser
-    // show the pre-scroll frame first, which reads as a jitter on every line.
+    // Before paint, or every new line jitters.
     useLayoutEffect(() => {
         const list = listRef.current;
         if (list && following) list.scrollTop = list.scrollHeight;
     }, [events, following]);
 
-    // Scrolling up pauses the follow; returning to the bottom resumes it. The
-    // operator reading back through a failure should not be yanked away by the
-    // next heartbeat.
+    // Scrolling up pauses the follow; returning to the bottom resumes it.
     useEffect(() => {
         const list = listRef.current;
         if (!list) return;
@@ -73,9 +69,7 @@ export default function ConsolePanel() {
     };
 
     return (
-        // `@container`, not viewport breakpoints: this panel can be a 300px
-        // left dock or a full-width bottom dock in the same session, and it is
-        // its own width that decides what fits, not the window's.
+        // `@container`, because the dock's width matters, not the window's.
         <div className="@container flex h-full min-h-0 w-full flex-col bg-background">
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-2 py-1">
                 {CONSOLE_LEVELS.map((level) => {
@@ -94,8 +88,7 @@ export default function ConsolePanel() {
                                     : "border-border-subtle text-text-disabled hover:text-text-secondary",
                             ].join(" ")}
                         >
-                            {/* Full word once there is room; initial before that,
-                                so five filters still fit a narrow side dock. */}
+                            {/* Initial only in narrow docks, so all filters fit. */}
                             <span className="@sm:hidden">{CONSOLE_LEVEL_LABELS[level][0]}</span>
                             <span className="hidden @sm:inline">{CONSOLE_LEVEL_LABELS[level]}</span>
                         </button>
@@ -152,18 +145,15 @@ export default function ConsolePanel() {
                             key={entry.id}
                             className="flex gap-2 border-b border-border-subtle/40 py-0.5 last:border-b-0"
                         >
-                            {/* First-seen, not last-seen: the row's position in
-                                the list is its arrival order, and showing a
-                                later time here made the log read backwards. */}
+                            {/* First-seen, matching the list order. */}
                             <span className="hidden shrink-0 tabular-nums text-text-helper @sm:inline">
                                 {formatConsoleTime(entry.at)}
                             </span>
                             <span className="hidden w-16 shrink-0 truncate text-text-helper @lg:inline">
                                 {entry.source}
                             </span>
-                            {/* min-w-0 so a long unbroken token wraps instead of
-                                forcing the row wider than the panel — the thing
-                                that would otherwise break the narrow docks. */}
+                            {/* min-w-0 lets a long unbroken token wrap instead of widening
+                                the row. */}
                             <span
                                 className={`min-w-0 flex-1 break-words whitespace-pre-wrap ${CONSOLE_LEVEL_CLASSES[entry.level]}`}
                             >

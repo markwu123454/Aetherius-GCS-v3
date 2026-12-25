@@ -1,14 +1,4 @@
-/**
- * Ground-distance unit conversion + display, mirroring `units/speed.ts` and
- * `units/altitude.ts` — one operator preference (`settings.distanceUnit`)
- * applied to every horizontal distance the backend reports: distance to
- * home, distance to the current waypoint, cross-track error, and the
- * mission editor's route-distance stat. The backend always speaks meters;
- * conversion is a frontend-only presentation concern.
- *
- * No tape widget uses this (unlike speed/altitude) — it's plain text
- * everywhere it appears.
- */
+/** Display only; the backend always uses meters. */
 
 export type DistanceUnit = "m" | "ft" | "km" | "mi" | "nmi";
 
@@ -17,9 +7,7 @@ export interface DistanceUnitDef {
     label: string;
     suffix: string;
     fromMeters: (m: number) => number;
-    /** Chosen per unit so a small value (cross-track error, a few meters)
-     * still reads as more than "0.00" once converted to a unit as coarse as
-     * km/mi. */
+    /** Enough that a few meters doesn't read as "0.00" in km/mi. */
     decimals: number;
 }
 

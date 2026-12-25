@@ -11,9 +11,7 @@ interface RadioCalibrationPanelProps {
     vehicleKind: VehicleKind | null;
 }
 
-/** ArduPilot's own un-calibrated firmware defaults — used only as the
- * fallback range for a bar's fill when nothing else is known, never
- * written anywhere. */
+/** ArduPilot's uncalibrated defaults; only a fallback for display, never written. */
 const DEFAULT_MIN = 1000;
 const DEFAULT_MAX = 2000;
 
@@ -21,18 +19,11 @@ interface RangeInfo {
     min: number;
     max: number;
     trim: number;
-    /** Whether this is what the current wizard session has captured, or
-     * what's already saved on the vehicle from a previous calibration. */
+    /** Captured by this wizard run, or already saved on the vehicle. */
     source: "session" | "saved";
 }
 
-/**
- * The range to show for one channel: whatever the in-progress wizard has
- * captured takes priority (that's the point of running it), otherwise the
- * `RCx_MIN/MAX/TRIM` already on the vehicle — read from the same live
- * parameter map the Parameters page uses, so this updates on its own the
- * moment Save actually writes new values back, with no extra plumbing.
- */
+/** The wizard's captures take priority over the vehicle's saved values. */
 function channelRangeInfo(
     index: number,
     results: Map<number, ChannelCalInfo>,
@@ -72,11 +63,7 @@ function LiveBar({percent}: {percent: number | null}) {
     );
 }
 
-/** Live value on one line, the min/max/trim behind it on the next — session
- * values in the state-info tone so a just-captured range visibly differs
- * from one merely read back from the vehicle. `value` is `undefined` when no
- * RC data has arrived at all, distinct from the vehicle's own "unused"
- * sentinel for a channel it isn't receiving. */
+/** `value` is `undefined` when no RC data has arrived, unlike the "unused" sentinel. */
 function ChannelReadout({value, info}: {value: number | undefined; info: RangeInfo | null}) {
     return (
         <div className="flex min-w-0 flex-1 flex-col">
@@ -105,30 +92,16 @@ const FUNCTION_LABEL: Record<StickFunction, string> = {
 };
 
 /**
- * Radio calibration — see `useRadioCalibration` for the actual protocol,
- * re-implemented from QGroundControl's own `RemoteControlCalibrationController`
- * rather than assuming ArduPilot needs a vehicle-side calibration mode (it
- * doesn't; that was tried first and rejected with `MAV_RESULT_UNSUPPORTED`).
- *
- * Laid out as two columns: the wizard — stick diagram, the four primary
- * channels, instructions, controls — as a fixed-width column on the left,
- * the full live channel monitor on the right, so both stay visible together
- * on a wide display instead of requiring a scroll between them. The monitor
- * works with no calibration active at all, same as QGC's Radio Setup screen
- * before Calibrate is ever pressed.
- *
- * QGC additionally offers aux-channel function assignment, Modes 3/4,
- * Spektrum bind, and trim copy — all left out of this pass.
+ * ArduPilot has no vehicle-side radio calibration (it answers `MAV_RESULT_UNSUPPORTED`), so
+ * `useRadioCalibration` does it here. QGC's aux-channel assignment, Modes 3/4, Spektrum bind
+ * and trim copy are left out.
  */
 export default function RadioCalibrationPanel({live, vehicleKind}: RadioCalibrationPanelProps) {
     const channels = useRcChannels();
     const calibration = useRadioCalibration(channels, vehicleKind, live);
     const [mode, setMode] = useState<RadioMode>(2);
 
-    // Which channel is currently Roll/Pitch/Throttle/Yaw. While calibrating,
-    // what the wizard has identified so far takes priority over the
-    // vehicle's existing `RCMAP_*` — that's the whole point of identifying
-    // it fresh rather than trusting stale config.
+    // While calibrating, what the wizard has identified takes priority over `RCMAP_*`.
     const attitudeChannels = useMemo(
         () =>
             FUNCTION_ORDER.map((fn) => {
@@ -143,11 +116,7 @@ export default function RadioCalibrationPanel({live, vehicleKind}: RadioCalibrat
     );
 
     const currentStep = calibration.step;
-    // The "neutral" step doesn't carry a `direction` — it isn't identifying
-    // one axis, it's the instruction to rest everything except Throttle,
-    // which it asks to be lowered instead. The diagram should show that
-    // asymmetry rather than showing every stick centered while the text
-    // says otherwise.
+    // "neutral" has no `direction`, but asks for throttle to be lowered.
     const diagramDirection =
         currentStep?.id === "neutral"
             ? {function: "throttle" as const, axis: "vertical" as const, sign: -1 as const}

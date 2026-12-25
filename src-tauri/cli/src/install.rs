@@ -1,14 +1,11 @@
-//! `--add-to-path` and `--remove-from-path`, which the Windows installer runs
-//! so `aetherius-cli` works from any new terminal. Both act on the folder
-//! holding this program and on the user's PATH (HKCU\Environment).
+//! `--add-to-path` and `--remove-from-path`, run by the Windows installer on the user's PATH
+//! (HKCU\Environment).
 //!
-//! The installer calls the CLI rather than editing PATH itself because NSIS
-//! strings stop at 1024 characters, shorter than many PATHs; reading one
-//! that long cuts it off, and writing it back would lose the rest.
+//! Not done in NSIS because its strings stop at 1024 characters, which would truncate a long
+//! PATH.
 
-/// `path` with `dir` added at the end, or `None` when it's already there.
-/// A trailing `;` stays trailing, so removing `dir` again gives back exactly
-/// the original text.
+/// `None` when `dir` is already there. A trailing `;` stays trailing, so `without_dir` restores
+/// the original text exactly.
 pub fn with_dir(path: &str, dir: &str) -> Option<String> {
     if path.split(';').any(|entry| same_dir(entry, dir)) {
         return None;
@@ -20,8 +17,7 @@ pub fn with_dir(path: &str, dir: &str) -> Option<String> {
     })
 }
 
-/// `path` without any entry for `dir`, or `None` when it has none. Every
-/// other entry is kept as written, empty ones included.
+/// `None` when `dir` isn't there. Other entries are kept as written, empty ones included.
 pub fn without_dir(path: &str, dir: &str) -> Option<String> {
     let entries: Vec<&str> = path.split(';').collect();
     let kept: Vec<&str> = entries.iter().copied().filter(|entry| !same_dir(entry, dir)).collect();
@@ -33,7 +29,6 @@ fn same_dir(entry: &str, dir: &str) -> bool {
     !entry.trim().is_empty() && normal(entry) == normal(dir)
 }
 
-/// Runs `--add-to-path` (`add`) or `--remove-from-path`; the exit code.
 pub fn run(add: bool) -> i32 {
     match edit(add) {
         Ok(message) => {
@@ -107,8 +102,7 @@ mod registry {
             Ok(Self(key))
         }
 
-        /// The Path value as stored (`%VARS%` unexpanded) and its type, or
-        /// `None` when there isn't one.
+        /// The raw value (`%VARS%` unexpanded) and its registry type.
         pub fn path(&self) -> Result<Option<(String, u32)>, String> {
             let name = wide("Path");
             let mut size = 0u32;
@@ -119,8 +113,7 @@ mod registry {
             if status == ERROR_FILE_NOT_FOUND {
                 return Ok(None);
             }
-            // Sized again on each try, in case something grows PATH between
-            // the size query and the read.
+            // PATH may grow between the size query and the read.
             for _ in 0..3 {
                 if status != ERROR_SUCCESS && status != ERROR_MORE_DATA {
                     break;
@@ -176,8 +169,7 @@ mod registry {
         }
     }
 
-    /// Tells running programs the environment changed, so terminals opened
-    /// from Explorer or the Start menu afterwards get the new PATH.
+    /// Lets terminals opened afterwards from Explorer or the Start menu see the new PATH.
     pub fn announce() {
         let area = wide("Environment");
         unsafe {

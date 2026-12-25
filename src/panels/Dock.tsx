@@ -15,7 +15,6 @@ interface DockProps {
 
 export default function Dock({area, panelIds, activeId, onTabPointerDown, onClose, flashSignal}: DockProps) {
     const active = activeId ? panelById(activeId) : undefined;
-    // The bottom dock reads better with its tabs against the outer edge.
     const tabsOnBottom = area === "bottom";
 
     const strip = (
@@ -72,9 +71,7 @@ export default function Dock({area, panelIds, activeId, onTabPointerDown, onClos
             {!tabsOnBottom && strip}
             <div className="relative min-h-0 flex-1 overflow-hidden">
                 <div className="absolute inset-0 overflow-auto">{active && <PanelBody panel={active} area={area}/>}</div>
-                {/* Keyed by token, not just presence, so re-flashing the same
-                    panel before the previous flash finished still restarts the
-                    animation instead of no-op'ing on an unchanged className. */}
+                {/* Keyed by token so re-flashing restarts the animation. */}
                 {flashing && <div key={flashSignal.token} className="panel-flash pointer-events-none absolute inset-0"/>}
             </div>
             {tabsOnBottom && strip}

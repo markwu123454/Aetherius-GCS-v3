@@ -137,13 +137,24 @@ npm run sync-version
 
 ---
 
-## Airspace Data
+## Bundled Data
 
-US airspace overlays are pre-built from FAA shapefiles and committed to `public/`. To rebuild from source shapefiles (not normally needed):
+Some upstream reference data is generated and committed, so the app works offline:
+
+| Data | Source | Output | Script |
+|---|---|---|---|
+| Parameter docs | ArduPilot `apm.pdef.xml` (autotest, master) | `public/params/*.json` | `npm run build:params` |
+| Motor layouts | ardupilot_wiki motor diagram data | `src/lib/frames/motorLayouts.json` | `npm run build:motor-layouts` |
+| US airspace | FAA NASR, 28-day cycle | `public/airspace/*.json` | `npm run fetch:nasr` + `npm run build:airspace` |
+
+To refresh all of it at once:
 
 ```bash
-npm run build:airspace
+npm run update:data
+npm run update:data -- --only=params      # or --skip=airspace
 ```
+
+The airspace step downloads ~150 MB from the FAA and is skipped if the current cycle is already built. Class E is built locally and not committed; see [data/nasr/README.md](data/nasr/README.md). `src-tauri/src/usb_boards.json` is maintained by hand.
 
 ---
 
