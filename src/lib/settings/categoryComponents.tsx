@@ -20,6 +20,8 @@ import {
     MIN_MAP_CACHE_ZOOM,
     MAX_MAP_CACHE_ZOOM,
     RcOverrideMatch,
+    RECOMMENDED_SCRIPT_TRANSFER_BLOCKS,
+    SCRIPT_TRANSFER_BLOCKS_OPTIONS,
 } from "./settings.ts";
 import {SettingsApi} from "./useSettings.ts";
 import {AIRSPACE_CLASSES, type AirspaceClass, type AirspaceClassSettings} from "@/lib/airspace/classes.ts";
@@ -121,6 +123,24 @@ function ConnectionSettings({settings}: {settings: SettingsApi}) {
                         className="w-16 border-b border-border-strong bg-layer-02 px-2 py-1 text-center font-mono text-body text-text-primary"
                     />
                     Hz
+                </label>
+            </section>
+
+            <section className="flex flex-col gap-2 border-t border-border-subtle pt-6">
+                <h2 className="text-heading text-text-primary">Script transfers</h2>
+                <label className="flex items-center gap-2 text-body text-text-secondary">
+                    Blocks at once
+                    <select
+                        value={settings.scriptTransferBlocks}
+                        onChange={(event) => settings.set("scriptTransferBlocks", Number(event.target.value))}
+                        className="border-b border-border-strong bg-layer-02 px-2 py-1 text-body text-text-primary"
+                    >
+                        {SCRIPT_TRANSFER_BLOCKS_OPTIONS.map((blocks) => (
+                            <option key={blocks} value={blocks}>
+                                {blocks === RECOMMENDED_SCRIPT_TRANSFER_BLOCKS ? `${blocks} (recommended)` : blocks}
+                            </option>
+                        ))}
+                    </select>
                 </label>
             </section>
         </div>

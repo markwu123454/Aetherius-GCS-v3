@@ -89,6 +89,11 @@ paramsStore.subscribe(() => {
     }
 });
 
+/** For watching a parameter outside React. */
+export function subscribeLiveParams(listener: (values: Map<string, LiveParamEntry>) => void): () => void {
+    return paramsStore.subscribe(() => listener(paramsStore.getSnapshot().values));
+}
+
 export function useLiveParams(): LiveParams {
     const state = useSyncExternalStore(paramsStore.subscribe, paramsStore.getSnapshot);
     return {...state, refresh, setParam: setParamCommand};

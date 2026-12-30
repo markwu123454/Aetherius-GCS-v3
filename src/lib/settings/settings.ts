@@ -110,6 +110,8 @@ export interface Settings {
     prearmCheckInterval: number;
     /** Hz for attitude, position, VFR_HUD and RC channels. Applies on next connection. */
     telemRateHz: number;
+    /** Blocks of a script on their way to or from the vehicle at once. Applies on next transfer. */
+    scriptTransferBlocks: number;
     autoZoomMode: AutoZoomMode;
     mapCacheMode: MapCacheMode;
     /** Megabytes. Enforced on write by evicting the oldest tiles. */
@@ -126,7 +128,7 @@ export interface Settings {
     /** `false` disables caching for that source. */
     mapCacheProviders: MapCacheProviders;
     rcOverrideMatch: RcOverrideMatch;
-    /** Off by default: while on, any program running as this Windows user can send requests. */
+    /** Off by default: while on, any program running as this user can send requests. */
     cliEnabled: boolean;
     cliPermissions: CliPermissions;
     cliHistoryDays: number;
@@ -140,6 +142,11 @@ export const MAX_PREARM_CHECK_INTERVAL = 60;
 export const MIN_TELEM_RATE_HZ = 1;
 /** Must not exceed the backend's 20 Hz emit throttle. */
 export const MAX_TELEM_RATE_HZ = 20;
+
+/** ArduPilot queues 5 and drops any more. Same limit as `MAX_BLOCKS` in `scripting/ftp_protocol.rs`. */
+export const SCRIPT_TRANSFER_BLOCKS_OPTIONS = [1, 2, 3, 4, 5] as const;
+/** Fills a default SiK radio's transmit window. Same as `DEFAULT_BLOCKS` in `scripting/vehicle_cache.rs`. */
+export const RECOMMENDED_SCRIPT_TRANSFER_BLOCKS = 3;
 
 /** Below this, nearly every write would evict. */
 export const MIN_MAP_CACHE_MB = 64;
@@ -163,6 +170,7 @@ export const DEFAULT_SETTINGS: Settings = {
     telemetrySparklines: true,
     prearmCheckInterval: 3,
     telemRateHz: 20,
+    scriptTransferBlocks: RECOMMENDED_SCRIPT_TRANSFER_BLOCKS,
     autoZoomMode: "off",
     mapCacheMode: "readWrite",
     mapCacheMaxSizeMb: 512,

@@ -73,21 +73,61 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 mod imp {
+    use super::INTERRUPTED;
+    use std::sync::atomic::Ordering;
+
+    /// From `/proc`, so empty outside Linux.
     pub fn process_chain() -> Vec<String> {
-        vec!["aetherius-cli".to_string()]
+        let mut chain = Vec::new();
+        let mut pid = std::process::id();
+        for _ in 0..6 {
+            let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else { break };
+            let field = |name: &str| status.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+            let Some(name) = field("Name:") else { break };
+            chain.push(name.to_string());
+            match field("PPid:").and_then(|parent| parent.parse().ok()) {
+                Some(parent) if parent != 0 => pid = parent,
+                _ => break,
+            }
+        }
+        chain
     }
 
     pub fn utc_offset_minutes() -> i32 {
-        0
+        unsafe {
+            let now = libc::time(std::ptr::null_mut());
+            let mut local: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&now, &mut local).is_null() {
+                return 0;
+            }
+            (local.tm_gmtoff / 60) as i32
+        }
     }
 
-    pub fn catch_ctrl_c() {}
+    extern "C" fn on_interrupt(_signal: libc::c_int) {
+        INTERRUPTED.store(true, Ordering::SeqCst);
+    }
+
+    pub fn catch_ctrl_c() {
+        unsafe {
+            libc::signal(libc::SIGINT, on_interrupt as *const () as libc::sighandler_t);
+        }
+    }
 }
 
 pub use imp::{catch_ctrl_c, process_chain, utc_offset_minutes};
 
+/// The folder Tauri puts the app's own data folder in.
+#[cfg(windows)]
 pub fn app_data_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("APPDATA").map(std::path::PathBuf::from)
+}
+
+/// The folder Tauri puts the app's own data folder in.
+#[cfg(unix)]
+pub fn app_data_dir() -> Option<std::path::PathBuf> {
+    let set = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).filter(|dir| dir.is_absolute());
+    set.or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
 }

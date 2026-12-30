@@ -5,7 +5,7 @@
 * Frontend: React
 * Desktop runtime: Tauri
 * Design system: IBM Carbon Design System
-* Scope: ArduPlane and ArduCopter only, windows only, no PX4 or other flight-stack abstraction
+* Scope: ArduPlane and ArduCopter only, Windows with an experimental Linux build, no PX4 or other flight-stack abstraction
 
 ---
 
@@ -85,9 +85,12 @@ frontend renders whatever the backend hands it and holds only local UI state.
   readable, not on the assumption it eventually will.
 * `firmware` — bootloader handshake and flashing, split across
   `firmware/bootloader.rs` and `firmware/flash.rs`.
-* `scripting` — Lua script sync with the vehicle over MAVLink FTP, split
-  across `scripting/ftp_protocol.rs`, `scripting/local_fs.rs`, and
-  `scripting/vehicle_cache.rs`.
+* `scripting` — Lua script sync with the vehicle over MAVLink FTP.
+  `scripting/ftp_protocol.rs` talks to the vehicle and closes every file it
+  opens. `scripting/vehicle_cache.rs` keeps the copy of the vehicle's files and
+  runs one transfer at a time, for the page and the CLI alike.
+  `scripting/local_fs.rs`, `scripting/drafts.rs` (unsaved changes and editor
+  positions), `scripting/restart.rs` and `scripting/error.rs` hold the rest.
 
 New modules register into `lib.rs` and `dispatch` the same way the ones above
 do.

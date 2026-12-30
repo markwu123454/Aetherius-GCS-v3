@@ -18,7 +18,7 @@ export interface SdCardOpenFile {
 }
 
 /**
- * One model at a time, unlike `useOpenScripts`: re-reading a local file on each switch is
+ * One model at a time, unlike `openScripts.ts`: re-reading a local file on each switch is
  * cheap.
  */
 export function useSdCardOpenFile(editor: monaco.editor.IStandaloneCodeEditor | null, folder: string | null): SdCardOpenFile {

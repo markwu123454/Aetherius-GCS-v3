@@ -4,16 +4,34 @@ on:
   push:
     tags:
       - "v*"
+  # Builds without releasing. The installers are attached to the run.
+  workflow_dispatch:
 
 jobs:
   release:
-    runs-on: windows-latest
+    strategy:
+      # Windows still gets released if Linux fails.
+      fail-fast: false
+      # Both write latest.json, which the updater reads, so they can't run at the same time.
+      max-parallel: 1
+      matrix:
+        # Not ubuntu-latest: the Linux builds only run on systems at least as new as the one they
+        # were built on. GitHub drops 22.04 in April 2027.
+        platform: [windows-latest, ubuntu-24.04]
+
+    runs-on: ${{ matrix.platform }}
 
     permissions:
       contents: write
 
     steps:
       - uses: actions/checkout@v4
+
+      # Tauri's own list, plus libudev for serial ports and libssl for HTTPS.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils libudev-dev libssl-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -29,15 +47,28 @@ jobs:
       - run: npm ci
 
       # Applies the tag's version for this build only; not committed back.
-      - run: node scripts/sync-version.mjs "${{ github.ref_name }}"
+      - if: github.event_name == 'push'
+        run: node scripts/sync-version.mjs "${{ github.ref_name }}"
 
+      # Only builds if there's no tagName.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "Aetherius GCS ${{ github.ref_name }}"
+          tagName: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          releaseName: ${{ github.event_name == 'push' && format('Aetherius GCS {0}', github.ref_name) || '' }}
           releaseDraft: true
           prerelease: false
+
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: |
+            src-tauri/target/release/bundle/*/*.exe
+            src-tauri/target/release/bundle/*/*.msi
+            src-tauri/target/release/bundle/*/*.AppImage
+            src-tauri/target/release/bundle/*/*.deb
+            src-tauri/target/release/bundle/*/*.rpm

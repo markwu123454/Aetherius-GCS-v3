@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 use tauri_plugin_store::StoreExt;
 
@@ -25,6 +25,7 @@ use crate::dispatch;
 use crate::telemetry::VehicleSnapshot;
 use crate::commands::{self, AckOrSilence, CommandError};
 use crate::params;
+use crate::scripting;
 
 const LOSING_AFTER: Duration = Duration::from_millis(2_500);
 const SCAN_PROBE_TIMEOUT: Duration = Duration::from_millis(250);
@@ -204,6 +205,7 @@ fn reset_link_state(app: &AppHandle, only_if_generation: Option<u64>) -> bool {
 
     if reset {
         params::clear(app);
+        scripting::link_gone(app);
     }
     reset
 }
@@ -340,6 +342,7 @@ fn read_loop(
                         == Some((header.system_id, header.component_id));
                     if let (true, Some(boot_ms)) = (from_vehicle, boot_time_ms(&message)) {
                         if last_boot_ms.is_some_and(|prev| boot_ms.saturating_add(REBOOT_CLOCK_SLACK_MS) < prev) {
+                            scripting::scripts_loaded(&app);
                             let _ = app.emit("vehicle-rebooted", ());
                         }
                         last_boot_ms = Some(boot_ms);
@@ -786,7 +789,8 @@ fn begin_connect(app: &AppHandle, endpoint: String) {
 }
 
 #[tauri::command]
-pub fn connect_link(endpoint: String, app: AppHandle) {
+pub async fn connect_link(endpoint: String, app: AppHandle) {
+    scripting::close_open_file(&app).await;
     begin_connect(&app, endpoint);
 }
 
@@ -809,7 +813,9 @@ pub fn unmute(app: &AppHandle, uid: &str) {
 /// Mutes the board so auto-connect doesn't put it straight back. Bumping the generation first
 /// also cancels a connect in flight.
 #[tauri::command]
-pub fn disconnect_link(app: AppHandle, state: State<LinkState>) {
+pub async fn disconnect_link(app: AppHandle) {
+    scripting::close_open_file(&app).await;
+    let state = app.state::<LinkState>();
     set_status(&app, LinkStatus::Disconnecting);
     state.generation.fetch_add(1, Ordering::SeqCst);
     reset_link_state(&app, None);

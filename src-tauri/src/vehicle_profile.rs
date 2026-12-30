@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager};
 use crate::link::LinkState;
 
 /// For boards that haven't reported a UID; very old firmware never does.
-const UNKNOWN_VEHICLE_DIR: &str = "unknown";
+pub const UNKNOWN_VEHICLE_DIR: &str = "unknown";
 
 /// `$APPDATA/<uid-hex>/`, created if missing. Needs no live link, so a board known only from a
 /// USB scan works too.

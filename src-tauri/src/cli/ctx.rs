@@ -51,7 +51,8 @@ impl CliError {
     }
 }
 
-pub fn vehicle_error(message: String) -> CliError {
+pub fn vehicle_error(error: impl ToString) -> CliError {
+    let message = error.to_string();
     if message.contains("no vehicle") || message == "not connected" {
         CliError::new("no_vehicle", "no vehicle connected")
     } else {

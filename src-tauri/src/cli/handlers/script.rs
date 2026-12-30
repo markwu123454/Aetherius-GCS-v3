@@ -1,26 +1,27 @@
 //! Paths are relative to `APM/scripts` on the SD card, which is as far as the app's MAVLink FTP
 //! client reaches.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use aetherius_cli::{catalog::Category, protocol::ClientMessage};
 use base64::Engine;
-use mavlink::dialects::ardupilotmega::{MavCmd, MavResult};
 use serde_json::{json, Value};
 use tauri::Manager;
 
 use super::plain;
 use crate::cli::{
-    console,
     ctx::{vehicle_error, CliError, CliResult, Ctx},
     requests::{now_ms, RequestState},
     CliState, Policy,
 };
-use crate::{commands, link::LinkState, scripting};
+use crate::scripting;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
-/// `SCRIPTING_CMD_STOP_AND_RESTART`.
-const SCRIPTING_RESTART: f32 = 3.0;
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_DIFF_TEXT: usize = 64 * 1024;
 
 /// `APM/scripts/foo.lua`, `/APM/scripts/foo.lua` and `foo.lua` are all `foo.lua`.
@@ -90,25 +91,24 @@ pub async fn pull(ctx: &Ctx) -> CliResult {
 
 /// Returns `(restarted, reboot_needed, lua_errors)`.
 async fn restart_scripting(ctx: &Ctx, wait: Duration) -> (bool, bool, Vec<String>) {
-    let Some(target) = *ctx.app.state::<LinkState>().target.lock().unwrap_or_else(|e| e.into_inner()) else {
-        return (false, true, Vec::new());
-    };
-    let buffer = &ctx.app.state::<CliState>().console;
-    let since = buffer.last_seq();
-    let outcome = commands::send_sync(
-        &ctx.app,
-        MavCmd::MAV_CMD_SCRIPTING,
-        [SCRIPTING_RESTART, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        target,
-        Duration::from_secs(3),
-    )
-    .await;
-    if !matches!(outcome, Ok(MavResult::MAV_RESULT_ACCEPTED)) {
-        return (false, true, Vec::new());
+    match scripting::restart(&ctx.app, wait).await {
+        Ok(errors) => (true, false, errors),
+        Err(_) => (false, true, Vec::new()),
     }
-    tokio::time::sleep(wait).await;
-    let errors = buffer.after(since).into_iter().filter(console::is_lua_error).map(|m| m.text).collect();
-    (true, false, errors)
+}
+
+async fn upload(ctx: &Ctx, remote: &str, bytes: &[u8]) -> CliResult<()> {
+    let line = format!("uploading {}", shown(remote));
+    ctx.progress(json!({"text": line}));
+    let last = Mutex::new(Instant::now());
+    let progress = |done: usize, total: usize| {
+        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        if done < total && last.elapsed() >= PROGRESS_INTERVAL {
+            *last = Instant::now();
+            ctx.progress(json!({"text": format!("{line} {}%", done * 100 / total)}));
+        }
+    };
+    scripting::cli_write(&ctx.app, remote, bytes, &progress).await.map_err(vehicle_error)
 }
 
 struct Upload {
@@ -147,8 +147,7 @@ pub async fn push(ctx: &Ctx) -> CliResult {
     let mut done = Vec::new();
     for u in &uploads {
         ctx.check()?;
-        ctx.progress(json!({"text": format!("uploading {}", shown(&u.remote))}));
-        scripting::cli_write(&ctx.app, &u.remote, u.bytes.clone()).await.map_err(vehicle_error)?;
+        upload(ctx, &u.remote, &u.bytes).await?;
         done.push(json!({"local": u.local, "remote": shown(&u.remote), "bytes": u.bytes.len(), "new": u.old.is_none()}));
     }
 
@@ -258,7 +257,7 @@ async fn push_one(ctx: &Ctx, session: &mut Session, file: &str, bytes: Vec<u8>, 
         Policy::Allow => {}
     }
 
-    scripting::cli_write(&ctx.app, &remote, bytes.clone()).await.map_err(vehicle_error)?;
+    upload(ctx, &remote, &bytes).await?;
     let (restarted, reboot_needed, lua_errors) =
         if ctx.flag("noRestart") { (false, false, Vec::new()) } else { restart_scripting(ctx, Duration::from_secs(2)).await };
     session.pushed += 1;

@@ -20,7 +20,8 @@ From a source checkout, `npm run build:cli` builds a release binary into
 * The CLI only works while Aetherius GCS is running with
   **Settings › CLI › CLI access** on (off by default).
 * With access on, the app listens on `127.0.0.1` on a random port and writes
-  `%APPDATA%\com.markw.aetherius-gcs-v3\cli.json`:
+  `%APPDATA%\com.markw.aetherius-gcs-v3\cli.json` (on Linux, `~/.local/share`
+  stands in for `%APPDATA%` here and below):
 
   ```json
   {"port": 47615, "token": "…", "pid": 18244, "appVersion": "0.1.0", "protocol": 1}
@@ -37,7 +38,7 @@ From a source checkout, `npm run build:cli` builds a release binary into
   `stop` lines on it. The types live in `src-tauri/cli/src/protocol.rs`.
 * The CLI reports its own parent processes (`pwsh.exe`, `claude.exe`, …) and
   the panel shows them next to the folder. It tells callers apart; it is not
-  an identity. Anything running as the same Windows user can read the token,
+  an identity. Anything running as the same user can read the token,
   so the controls that matter are the permission settings and approvals, not
   who is calling.
 * If the CLI exits before the final result (Ctrl+C, the calling shell killed
@@ -596,6 +597,9 @@ file.
 in that time is printed and the command fails with `script_error`. If the
 firmware can't restart scripting on request, the reply says `reboot to load`
 instead.
+
+Transfers wait for any the app has running. While one is uploading, a line like
+`uploading APM/scripts/vibe_watch.lua 55%` prints about once a second.
 
 ### script ls
 

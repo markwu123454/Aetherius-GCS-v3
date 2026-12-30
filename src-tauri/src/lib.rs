@@ -67,6 +67,7 @@ pub fn run() {
         .manage(dispatch::DispatchState::default())
         .manage(inspector::InspectorState::default())
         .manage(scripting::FtpState::default())
+        .manage(scripting::VehicleScripts::default())
         .manage(logs::LogsState::default())
         .manage(logs::analysis::AnalysisState::default())
         .manage(firmware::flash::FlashState::default())
@@ -92,24 +93,29 @@ pub fn run() {
             rally::upload_rally,
             rally::download_rally,
             inspector::reset_inspector_stats,
+            scripting::load_script_editor_state,
+            scripting::save_script_editor_state,
+            scripting::restart_scripts,
+            scripting::scan_vehicle_scripts,
+            scripting::script_transfers,
+            scripting::retry_script_downloads,
             scripting::list_local_dir,
             scripting::read_local_file,
             scripting::write_local_file,
             scripting::create_local_file,
+            scripting::import_local_file,
             scripting::create_local_dir,
             scripting::delete_local,
             scripting::rename_local,
             scripting::list_vehicle_dir,
             scripting::upload_to_vehicle,
             scripting::download_vehicle_file,
-            scripting::create_vehicle_file,
             scripting::create_vehicle_dir,
             scripting::delete_vehicle,
             scripting::rename_vehicle,
             scripting::read_vehicle_file,
             scripting::write_vehicle_file,
-            scripting::sync_vehicle_scripts,
-            scripting::clear_vehicle_cache,
+            scripting::import_vehicle_file,
             scripting::absolute_vehicle_path,
             scripting::absolute_local_path,
             logs::list_logs,
@@ -150,6 +156,11 @@ pub fn run() {
             cli::cli_clear,
             cli::cli_history_dir,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(scripting::close_open_file(app));
+            }
+        });
 }

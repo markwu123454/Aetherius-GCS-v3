@@ -4,6 +4,7 @@ use std::{
     hash::{BuildHasher, Hasher},
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
+    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
@@ -51,6 +52,21 @@ fn new_token() -> String {
         .collect()
 }
 
+/// Readable only by this user, since the token in it is all a request needs. On Windows the
+/// user's own folder already sees to that.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A file that's already there would keep its permissions.
+        let _ = std::fs::remove_file(path);
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
+}
+
 pub fn start(app: &AppHandle) -> Result<ServerHandle, String> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("couldn't start the CLI server: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -66,7 +82,7 @@ pub fn start(app: &AppHandle) -> Result<ServerHandle, String> {
         app_version: app.package_info().version.to_string(),
         protocol: PROTOCOL,
     };
-    std::fs::write(dir.join(DISCOVERY_FILE), serde_json::to_string_pretty(&discovery).unwrap_or_default())
+    write_private(&dir.join(DISCOVERY_FILE), &serde_json::to_string_pretty(&discovery).unwrap_or_default())
         .map_err(|e| format!("couldn't write {DISCOVERY_FILE}: {e}"))?;
 
     let stop = Arc::new(AtomicBool::new(false));

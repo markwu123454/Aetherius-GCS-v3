@@ -107,3 +107,10 @@ later. Nothing under Potential Features is scoped, prioritized, or promised.
   another copy. Fixed, not yet tested on hardware: the backend link manager
   (link.rs) now owns scanning, auto-connect, muting, endpoint and errors and
   publishes one `link-state` snapshot; `useConnection()` just reads it.
+* **Scripting: dragging Lua files from local to remote is buggy.** Reported
+  2026-12-26. Fixed, not yet tested on hardware: a transfer that failed could
+  leave its file open on the vehicle, two transfers at once broke each other,
+  and nothing showed a scan or an upload happening. Files are now always
+  closed, transfers queue, and each file shows its own state.
+* **UI issues.** Reported 2026-12-26 together with the drag bug, not
+  investigated yet. Which screens and what looks wrong still to be listed.

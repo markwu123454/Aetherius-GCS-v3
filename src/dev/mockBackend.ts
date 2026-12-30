@@ -7,6 +7,7 @@
  */
 import {mockIPC, mockWindows} from "@tauri-apps/api/mocks";
 import {emit} from "@tauri-apps/api/event";
+import {handleScriptCommand, mockScripts} from "./mockScripts.ts";
 
 // A public model-aircraft field.
 const HOME = {lat: 34.1762, lon: -118.4802};
@@ -32,7 +33,7 @@ function snapshot() {
     const lon = HOME.lon + (radius * Math.sin(angle)) / (111_320 * Math.cos((HOME.lat * Math.PI) / 180));
     const heading = (((angle * 180) / Math.PI + 90) % 360 + 360) % 360;
     return {
-        armed: true,
+        armed: mockScripts.armed,
         customMode: 3, // AUTO
         vehicleKind: "multirotor",
         prearmPass: true,
@@ -303,18 +304,15 @@ return update, 250
 `,
 };
 
-const VEHICLE_DIRS: Record<string, {name: string; isDir: boolean}[]> = {
-    "": [{name: "APM", isDir: true}],
-    APM: [
-        {name: "scripts", isDir: true},
-        {name: "LOGS", isDir: true},
-    ],
-    "APM/scripts": [
-        {name: "battery_monitor.lua", isDir: false},
-        {name: "mission_logger.lua", isDir: false},
-    ],
-    "APM/LOGS": [],
-};
+for (const [path, text] of Object.entries(LOCAL_FILES)) mockScripts.local.set(path, text);
+for (const [path, text] of [
+    ["lib", null],
+    ["lib/pid.lua", "local pid = {}\n\nreturn pid\n"],
+    ["battery_monitor.lua", LOCAL_FILES["battery_monitor.lua"]],
+    ["mission_logger.lua", LOCAL_FILES["mission_logger.lua"]],
+] as const) {
+    mockScripts.vehicleFiles.set(path, text);
+}
 
 function manifest(vehicletype: string) {
     const mavType = vehicletype === "Plane" ? "FIXED_WING" : "Copter";
@@ -353,6 +351,8 @@ const BOOT_MESSAGES: [number, string][] = [
 const storeData = new Map<string, unknown>();
 
 function handle(cmd: string, args: Record<string, unknown> | undefined): unknown {
+    const handled = handleScriptCommand(cmd, args);
+    if (handled !== undefined) return handled;
     switch (cmd) {
         case "link_state":
             return LINK;
@@ -375,14 +375,6 @@ function handle(cmd: string, args: Record<string, unknown> | undefined): unknown
         }
         case "download_mission":
             return MISSION;
-        case "list_local_dir":
-            return args?.path === "" ? Object.keys(LOCAL_FILES).map((name) => ({name, isDir: false})) : [];
-        case "read_local_file":
-            return LOCAL_FILES[String(args?.path)] ?? "";
-        case "list_vehicle_dir":
-            return VEHICLE_DIRS[String(args?.path)] ?? [];
-        case "read_vehicle_file":
-            return LOCAL_FILES[String(args?.path).split("/").pop() ?? ""] ?? "";
         case "flash_fetch_manifest":
             return manifest(String(args?.vehicletype));
         case "system_info":

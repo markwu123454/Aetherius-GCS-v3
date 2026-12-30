@@ -1,38 +1,30 @@
-import {useRef, useState} from "react";
+import {CSSProperties, DragEvent, ReactNode, useEffect, useRef, useState} from "react";
 import {startDrag} from "@crabnebula/tauri-plugin-drag";
 import {resolveResource} from "@tauri-apps/api/path";
 import {revealItemInDir} from "@tauri-apps/plugin-opener";
-import {DocumentBlank, Folder, FolderOpen, Script} from "@carbon/icons-react";
+import {ChevronDown, ChevronRight, DocumentBlank, Folder, Script} from "@carbon/icons-react";
 import ContextMenu, {ContextMenuPosition} from "@/components/ContextMenu.tsx";
 import Modal from "@/components/Modal.tsx";
 import {MenuItem} from "@/components/topmenu/AppMenu.tsx";
+import {useDraftPaths} from "@/lib/scripting/drafts.ts";
 import {
-    absoluteLocalPath,
-    absoluteVehiclePath,
-    createLocalDir,
-    createLocalFile,
-    createVehicleDir,
-    createVehicleFile,
-    deleteLocal,
-    deleteVehicle,
-    downloadFromVehicle,
-    joinPath,
-    parentPath,
-    readLocalFile,
-    readVehicleFile,
-    renameLocal,
-    renameVehicle,
-    Root,
-    uploadToVehicle,
-    writeLocalFile,
-    writeVehicleFile,
-} from "@/lib/scripting/scriptFiles.ts";
-import {FileTree as FileTreeState, nodeKey, TreeNode} from "@/lib/scripting/useFileTree.ts";
-import {OpenFile} from "@/lib/scripting/useOpenScripts.ts";
-
-function message(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
+    canDropItem,
+    createItem,
+    deleteItem,
+    dropItem,
+    duplicateFile,
+    importFiles,
+    redoMove,
+    renameItem,
+    TreeItem,
+    undoMove,
+} from "@/lib/scripting/fileActions.ts";
+import {expandFolder, getNode, nodeKey, refreshFolder, toggleFolder, useFileTree} from "@/lib/scripting/fileTree.ts";
+import {OpenFile, openScript} from "@/lib/scripting/openScripts.ts";
+import {absoluteLocalPath, absoluteVehiclePath, baseName, FsEntry, joinPath, parentPath, Root} from "@/lib/scripting/scriptFiles.ts";
+import {useTransfers} from "@/lib/scripting/transfers.ts";
+import {scanVehicle, useVehicleScan} from "@/lib/scripting/vehicleScan.ts";
+import FileMark, {markFor, MarkSources} from "./FileMark.tsx";
 
 /** Resolved once; every dragged-out file shows the generic app icon. */
 let dragIcon: Promise<string> | null = null;
@@ -47,23 +39,20 @@ function fileIcon(name: string) {
     return DocumentBlank;
 }
 
-/** "name.ext" -> "name copy.ext", "name copy 2.ext", ... */
-function nextDuplicateName(tree: FileTreeState, root: Root, dir: string, name: string): string {
-    const dot = name.lastIndexOf(".");
-    const base = dot > 0 ? name.slice(0, dot) : name;
-    const ext = dot > 0 ? name.slice(dot) : "";
-    let candidate = `${base} copy${ext}`;
-    for (let n = 2; hasCollision(tree, root, dir, candidate); n++) {
-        candidate = `${base} copy ${n}${ext}`;
-    }
-    return candidate;
-}
+const absolutePath = ({root, path}: OpenFile) => (root === "local" ? absoluteLocalPath(path) : absoluteVehiclePath(path));
 
-interface DragItem {
-    root: Root;
-    path: string;
-    name: string;
-    isDir: boolean;
+const indent = (depth: number): CSSProperties => ({paddingLeft: `${depth * 14 + 8}px`});
+
+/** Files with unsaved changes stay listed after their saved copy is gone. */
+function withDrafts(entries: FsEntry[], folder: string, drafts: ReadonlySet<string>): FsEntry[] {
+    const all = [...entries];
+    for (const path of drafts) {
+        if (folder !== "" && !path.startsWith(`${folder}/`)) continue;
+        const [name, ...rest] = path.slice(folder === "" ? 0 : folder.length + 1).split("/");
+        if (!all.some((entry) => entry.name === name)) all.push({name, isDir: rest.length > 0});
+    }
+    if (all.length === entries.length) return entries;
+    return all.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
 }
 
 interface InlineInputProps {
@@ -104,138 +93,131 @@ function InlineInput({initial, onSubmit, onCancel, selectBaseName}: InlineInputP
     );
 }
 
-/** Also true if `dir` hasn't loaded, since its contents aren't known. */
-function hasCollision(tree: FileTreeState, root: Root, dir: string, name: string): boolean {
-    return collisionKind(tree, root, dir, name) !== "none";
-}
-
-/**
- * `"unknown"` when the folder hasn't loaded. Only files may be overwritten; overwriting a
- * folder would silently discard its contents.
- */
-function collisionKind(tree: FileTreeState, root: Root, dir: string, name: string): "none" | "file" | "dir" | "unknown" {
-    const node = tree.nodes.get(nodeKey(root, dir));
-    if (!node?.children) return "unknown";
-    const existing = node.children.find((entry) => entry.name === name);
-    if (!existing) return "none";
-    return existing.isDir ? "dir" : "file";
-}
-
-/** Structural validity only; name collisions are handled at drop time (see `collisionKind`). */
-function canAcceptDrop(dragging: DragItem, destRoot: Root, destDir: string): boolean {
-    if (dragging.isDir && dragging.root === destRoot) {
-        if (destDir === dragging.path || destDir.startsWith(`${dragging.path}/`)) return false;
-    }
-    if (dragging.root === destRoot && parentPath(dragging.path) === destDir) return false;
-    return true;
-}
-
 type CreateKind = "file" | "folder" | "lua";
 
 interface RowCtx {
-    tree: FileTreeState;
     selected: OpenFile | null;
-    dirtyPaths: Set<string>;
-    dragging: DragItem | null;
-    dragOverKey: string | null;
-    setDragging: (item: DragItem | null) => void;
-    setDragOverKey: (key: string | null) => void;
-    /**
-     * Delayed, because native drags can deliver a stray `dragleave` just before the next
-     * `dragenter`, which would flicker.
-     */
-    scheduleDragOverKeyClear: (key: string) => void;
-    onOpenFile: (root: Root, path: string) => void;
-    startCreating: (root: Root, dir: string, kind: CreateKind) => void;
-    startRenaming: (root: Root, path: string, isDir: boolean) => void;
-    handleDrop: (destRoot: Root, destDir: string) => void;
-    handleOsDrop: (destRoot: Root, destDir: string, files: FileList) => void;
-    /**
-     * Marks a native drag-out, so a drop back on our own tree is finished as a move rather than
-     * an import. A ref, because the browser's dragstart/dragend cycle is cancelled immediately.
-     */
-    setLastNativeDrag: (item: DragItem | null) => void;
-    handleDuplicate: (root: Root, path: string) => void;
-    openMenu: (position: ContextMenuPosition, items: MenuItem[]) => void;
+    marks: MarkSources;
+    /** The `data-drop-key` under the mouse. */
+    dropKey: string | null;
     creating: {root: Root; dir: string; kind: CreateKind} | null;
-    renaming: {root: Root; path: string; isDir: boolean} | null;
-    startDeleteConfirm: (root: Root, path: string, isDir: boolean) => void;
-    submitCreate: (name: string) => void;
-    cancelCreate: () => void;
-    submitRename: (name: string) => void;
-    cancelRename: () => void;
+    renaming: OpenFile | null;
+    setCreating: (creating: RowCtx["creating"]) => void;
+    setRenaming: (item: OpenFile | null) => void;
+    setDeleting: (item: TreeItem) => void;
+    openMenu: (position: ContextMenuPosition, items: MenuItem[]) => void;
+    dragOut: (item: TreeItem) => void;
 }
 
-interface RowProps {
-    ctx: RowCtx;
-    root: Root;
-    path: string;
-    name: string;
-    isDir: boolean;
+/** Where a drop lands, read back by `FileTree`'s drag handlers. */
+function dropTarget(key: string, root: Root, dir: string) {
+    return {"data-drop-key": key, "data-drop-root": root, "data-drop-dir": dir};
+}
+
+const DROP_HIGHLIGHT = "bg-state-info/18 outline outline-1 outline-state-info -outline-offset-1";
+
+interface NoteProps {
     depth: number;
-    isRoot?: boolean;
+    text: string;
+    onRetry?: () => void;
+    highlighted?: boolean;
+    target?: ReturnType<typeof dropTarget>;
 }
 
-function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
+/** In place of a folder's files. */
+function Note({depth, text, onRetry, highlighted, target}: NoteProps) {
+    return (
+        <div
+            {...target}
+            style={indent(depth)}
+            className={["flex items-center gap-1.5 py-1 pr-3 text-label text-text-helper", highlighted ? DROP_HIGHLIGHT : ""].join(" ")}
+        >
+            <span className="w-3 shrink-0"/>
+            <span className="w-4 shrink-0"/>
+            <span>{text}</span>
+            {onRetry && (
+                <button type="button" onClick={onRetry} className="ml-0.5 text-state-info underline">
+                    Retry
+                </button>
+            )}
+        </div>
+    );
+}
+
+interface RowProps extends TreeItem {
+    ctx: RowCtx;
+    depth: number;
+    /** Replaces the folder's contents. */
+    note?: ReactNode;
+}
+
+function Row({ctx, root, path, isDir, depth, note}: RowProps) {
+    const isRoot = path === "";
+    const name = isRoot ? root : baseName(path);
     const key = nodeKey(root, path);
-    const node = ctx.tree.nodes.get(key);
-    const expanded = isDir && (node?.expanded ?? false);
+    const node = getNode(root, path);
+    const expanded = isDir && node.expanded;
     const isSelected = !isDir && ctx.selected?.root === root && ctx.selected.path === path;
-    const isDirty = !isDir && ctx.dirtyPaths.has(nodeKey(root, path));
     const isRenaming = ctx.renaming?.root === root && ctx.renaming.path === path;
-    const isDropTarget = ctx.dragOverKey === key;
-    // Dropping on a file means "next to this file".
-    const dropDestDir = isDir ? path : parentPath(path);
-    const paddingLeft = `${depth * 14 + 8}px`;
-    const FileIcon = isDir ? null : fileIcon(name);
-    const DirIcon = isDir ? (expanded ? FolderOpen : Folder) : null;
-    const resolveAbsolutePath = root === "local" ? absoluteLocalPath : absoluteVehiclePath;
-    // Inside a right-clicked folder, or next to a file.
-    const newTargetDir = isDir ? path : parentPath(path);
+    const paddingLeft = indent(depth).paddingLeft;
+    const Icon = isDir ? Folder : fileIcon(name);
+    const Chevron = expanded ? ChevronDown : ChevronRight;
+    // Inside a folder, or next to a file.
+    const targetDir = isDir ? path : parentPath(path);
+    const children = node.children && withDrafts(node.children, path, ctx.marks.drafts[root]);
+    const creating = ctx.creating?.root === root && ctx.creating.dir === path ? ctx.creating : null;
 
-    // Not for the synthetic root rows. For `/vehicle`, "reveal" opens the local mirror copy.
-    const pathMenuItems: MenuItem[] = isRoot
-        ? []
-        : [
-              {
-                  label: "Copy Relative Path",
-                  action: () => void navigator.clipboard?.writeText(path),
-                  separatorBefore: true,
-              },
-              {
-                  label: "Copy Absolute Path",
-                  action: () => void resolveAbsolutePath(path).then((abs) => navigator.clipboard?.writeText(abs)),
-              },
-              {
-                  label: root === "local" ? "Reveal in File Explorer" : "Reveal in File Explorer (cached copy)",
-                  action: () => void resolveAbsolutePath(path).then((abs) => revealItemInDir(abs)),
-              },
-          ];
+    const activate = () => {
+        if (isDir) toggleFolder(root, path);
+        else openScript(root, path);
+    };
 
-    const newMenuItems: MenuItem[] = [
-        {label: "New File", action: () => ctx.startCreating(root, newTargetDir, "file")},
-        {label: "New Folder", action: () => ctx.startCreating(root, newTargetDir, "folder")},
-        {label: "New Lua Script", action: () => ctx.startCreating(root, newTargetDir, "lua")},
+    const create = (kind: CreateKind) => () => {
+        expandFolder(root, targetDir);
+        ctx.setCreating({root, dir: targetDir, kind});
+    };
+
+    const submitCreate = (entered: string) => {
+        if (!creating) return;
+        ctx.setCreating(null);
+        const isLua = creating.kind === "lua" && !entered.toLowerCase().endsWith(".lua");
+        void createItem(root, joinPath(path, isLua ? `${entered}.lua` : entered), creating.kind === "folder");
+    };
+
+    const submitRename = (entered: string) => {
+        ctx.setRenaming(null);
+        if (entered !== name) void renameItem({root, path, isDir}, entered);
+    };
+
+    const menuItems: MenuItem[] = [
+        {label: "New File", action: create("file")},
+        {label: "New Folder", action: create("folder")},
+        {label: "New Lua Script", action: create("lua")},
     ];
-
-    const menuItems: MenuItem[] = isDir
-        ? [
-              ...newMenuItems,
-              ...(isRoot
-                  ? []
-                  : [
-                        {label: "Rename", action: () => ctx.startRenaming(root, path, true), separatorBefore: true},
-                        {label: "Delete", action: () => ctx.startDeleteConfirm(root, path, true)},
-                    ]),
-              ...pathMenuItems,
-          ]
-        : [
-              ...newMenuItems,
-              {label: "Rename", action: () => ctx.startRenaming(root, path, false), separatorBefore: true},
-              {label: "Delete", action: () => ctx.startDeleteConfirm(root, path, false)},
-              {label: "Duplicate", action: () => ctx.handleDuplicate(root, path)},
-              ...pathMenuItems,
-          ];
+    if (!isRoot) {
+        menuItems.push(
+            {label: "Rename", action: () => ctx.setRenaming({root, path}), separatorBefore: true},
+            {label: "Delete", action: () => ctx.setDeleting({root, path, isDir})},
+        );
+        if (!isDir) {
+            menuItems.push({
+                label: "Duplicate",
+                action: () => void duplicateFile(root, path).then((copy) => copy && ctx.setRenaming({root, path: copy})),
+            });
+        }
+        // For `/vehicle`, "reveal" opens the app's copy.
+        menuItems.push(
+            {label: "Copy Relative Path", action: () => void navigator.clipboard?.writeText(path), separatorBefore: true},
+            {
+                label: "Copy Absolute Path",
+                action: () => void absolutePath({root, path}).then((abs) => navigator.clipboard?.writeText(abs)),
+            },
+            {
+                label: root === "local" ? "Reveal in File Explorer" : "Reveal in File Explorer (cached copy)",
+                action: () => void absolutePath({root, path}).then((abs) => revealItemInDir(abs)),
+            },
+        );
+    }
 
     return (
         <div>
@@ -243,41 +225,26 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
                 role="button"
                 tabIndex={0}
                 aria-current={isSelected}
-                draggable={!isRenaming}
+                aria-expanded={isDir ? expanded : undefined}
+                draggable={!isRenaming && !isRoot}
                 data-row-key={key}
+                {...dropTarget(key, root, targetDir)}
                 style={{paddingLeft}}
-                onClick={() => {
-                    if (isDir) ctx.tree.toggle(root, path);
-                    else ctx.onOpenFile(root, path);
-                }}
+                onClick={activate}
                 onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
-                        if (isDir) ctx.tree.toggle(root, path);
-                        else ctx.onOpenFile(root, path);
-                        return;
-                    }
-                    if (!isRoot && event.key === "F2") {
+                        activate();
+                    } else if (!isRoot && event.key === "F2") {
                         event.preventDefault();
-                        ctx.startRenaming(root, path, isDir);
-                        return;
-                    }
-                    if (!isRoot && event.key === "Delete") {
+                        ctx.setRenaming({root, path});
+                    } else if (!isRoot && event.key === "Delete") {
                         event.preventDefault();
-                        ctx.startDeleteConfirm(root, path, isDir);
-                        return;
-                    }
-                    if (isDir && event.key === "ArrowRight") {
+                        ctx.setDeleting({root, path, isDir});
+                    } else if (isDir && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
                         event.preventDefault();
-                        if (!expanded) ctx.tree.toggle(root, path);
-                        return;
-                    }
-                    if (isDir && event.key === "ArrowLeft") {
-                        event.preventDefault();
-                        if (expanded) ctx.tree.toggle(root, path);
-                        return;
-                    }
-                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                        if (expanded === (event.key === "ArrowLeft")) toggleFolder(root, path);
+                    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                         event.preventDefault();
                         const container = event.currentTarget.closest("[data-scripting-tree]");
                         const rows = Array.from(container?.querySelectorAll<HTMLElement>("[data-row-key]") ?? []);
@@ -288,139 +255,66 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
                 onContextMenu={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
-                    ctx.openMenu({x: event.clientX, y: event.clientY}, menuItems);
+                    // Not while there's something else in place of its files.
+                    if (!note) ctx.openMenu({x: event.clientX, y: event.clientY}, menuItems);
                 }}
                 onDragStart={(event) => {
-                    event.stopPropagation();
-                    // A native OS drag, so files can land in Explorer. It replaces the browser
-                    // drag, so internal moves are recovered in `handleOsDrop` via
-                    // `lastNativeDrag`.
-                    if (!isRoot) {
-                        event.preventDefault();
-                        const item: DragItem = {root, path, name, isDir};
-                        ctx.setLastNativeDrag(item);
-                        void (async () => {
-                            try {
-                                const [absPath, icon] = await Promise.all([resolveAbsolutePath(path), resolveDragIcon()]);
-                                await startDrag({item: [absPath], icon});
-                            } catch {
-                                // Best effort.
-                            }
-                        })();
-                        return;
-                    }
-                    // Firefox won't start a drag without `setData`. Only root rows reach this.
-                    event.dataTransfer.setData("text/plain", name);
-                    event.dataTransfer.effectAllowed = "copyMove";
-                    ctx.setDragging({root, path, name, isDir});
-                }}
-                onDragEnd={() => {
-                    ctx.setDragging(null);
-                    ctx.setDragOverKey(null);
-                }}
-                onDragEnter={(event) => {
-                    // `dataTransfer.files` is empty until `drop`, so `types` is the only early
-                    // sign of an OS drag.
-                    if (event.dataTransfer.types.includes("Files")) {
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = "copy";
-                        ctx.setDragOverKey(key);
-                    } else if (ctx.dragging && canAcceptDrop(ctx.dragging, root, dropDestDir)) {
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = ctx.dragging.root === root ? "move" : "copy";
-                        ctx.setDragOverKey(key);
-                    }
-                }}
-                onDragOver={(event) => {
-                    // `dropEffect` must be set on every `dragover`, or the "no-drop" cursor
-                    // stays.
-                    if (event.dataTransfer.types.includes("Files")) {
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = "copy";
-                    } else if (ctx.dragging && canAcceptDrop(ctx.dragging, root, dropDestDir)) {
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = ctx.dragging.root === root ? "move" : "copy";
-                    }
-                }}
-                onDragLeave={() => {
-                    ctx.scheduleDragOverKeyClear(key);
-                }}
-                onDrop={(event) => {
                     event.preventDefault();
-                    event.stopPropagation();
-                    ctx.setDragOverKey(null);
-                    if (event.dataTransfer.files.length > 0) ctx.handleOsDrop(root, dropDestDir, event.dataTransfer.files);
-                    else ctx.handleDrop(root, dropDestDir);
+                    ctx.dragOut({root, path, isDir});
                 }}
                 className={[
                     "flex w-full cursor-pointer items-center gap-1.5 py-1 pr-3 text-left text-label whitespace-nowrap",
-                    isDropTarget
-                        ? "bg-layer-hover-01 outline outline-1 outline-border-strong -outline-offset-1"
+                    ctx.dropKey === key
+                        ? `${DROP_HIGHLIGHT} text-text-primary`
                         : isSelected
                           ? "bg-background text-text-primary"
                           : "text-text-secondary hover:bg-layer-hover-01 hover:text-text-primary",
                 ].join(" ")}
             >
-                <span className="pointer-events-none w-3 shrink-0 text-text-helper">{isDir ? (expanded ? "▾" : "▸") : ""}</span>
-                {DirIcon && <DirIcon size={16} className="pointer-events-none shrink-0 text-text-helper"/>}
-                {FileIcon && <FileIcon size={16} className="pointer-events-none shrink-0 text-text-helper"/>}
+                <span className="pointer-events-none w-3 shrink-0 text-text-helper">{isDir && <Chevron size={12}/>}</span>
+                <Icon size={16} className="pointer-events-none shrink-0 text-text-helper"/>
                 {isRenaming ? (
-                    <InlineInput initial={name} onSubmit={ctx.submitRename} onCancel={ctx.cancelRename} selectBaseName={!isDir}/>
+                    <InlineInput initial={name} onSubmit={submitRename} onCancel={() => ctx.setRenaming(null)} selectBaseName={!isDir}/>
                 ) : (
                     <>
                         <span className={["pointer-events-none min-w-0 flex-1 truncate", isRoot ? "" : "font-mono"].join(" ")}>{name}</span>
-                        {isDirty && (
-                            <span aria-hidden="true" className="pointer-events-none w-1.5 shrink-0 text-state-warn">
-                                ●
-                            </span>
-                        )}
+                        {!expanded && <FileMark mark={markFor(ctx.marks, root, path, isDir)}/>}
                     </>
                 )}
             </div>
 
-            {isDir && expanded && ctx.creating?.root === root && ctx.creating.dir === path && (
-                <div style={{paddingLeft: `${(depth + 1) * 14 + 8}px`}} className="flex items-center gap-1.5 py-0.5 pr-3">
+            {expanded && note}
+            {expanded && !note && creating && (
+                <div style={indent(depth + 1)} className="flex items-center gap-1.5 py-0.5 pr-3">
                     <span className="w-3 shrink-0"/>
                     <span className="w-4 shrink-0"/>
                     <InlineInput
-                        initial={ctx.creating.kind === "folder" ? "New Folder" : ctx.creating.kind === "lua" ? "script" : "new_file.lua"}
-                        onSubmit={ctx.submitCreate}
-                        onCancel={ctx.cancelCreate}
-                        selectBaseName={ctx.creating.kind !== "folder"}
+                        initial={creating.kind === "folder" ? "New Folder" : creating.kind === "lua" ? "script" : "new_file.lua"}
+                        onSubmit={submitCreate}
+                        onCancel={() => ctx.setCreating(null)}
+                        selectBaseName={creating.kind !== "folder"}
                     />
                 </div>
             )}
-
-            {isDir && expanded && node?.loading && !node.children && (
-                <div style={{paddingLeft: `${(depth + 1) * 14 + 8}px`}} className="flex items-center gap-1.5 py-1 text-label text-text-helper">
-                    <span className="w-3 shrink-0"/>
-                    <span className="w-4 shrink-0"/>
-                    <span>Loading…</span>
-                </div>
+            {expanded && !note && node.failed && (
+                <Note depth={depth + 1} text="Not loaded" onRetry={() => void refreshFolder(root, path)}/>
             )}
-            {isDir && expanded && node?.error && (
-                <div style={{paddingLeft: `${(depth + 1) * 14 + 8}px`}} className="flex items-center gap-1.5 py-1 text-label text-state-danger">
-                    <span className="w-3 shrink-0"/>
-                    <span className="w-4 shrink-0"/>
-                    <span>{node.error}</span>
-                </div>
+            {expanded && !note && children?.length === 0 && !creating && (
+                <Note
+                    depth={depth + 1}
+                    text="Empty"
+                    highlighted={ctx.dropKey === `${key}/`}
+                    target={dropTarget(`${key}/`, root, path)}
+                />
             )}
-            {isDir && expanded && node?.children?.length === 0 && !ctx.creating && (
-                <div style={{paddingLeft: `${(depth + 1) * 14 + 8}px`}} className="flex items-center gap-1.5 py-1 text-label text-text-helper">
-                    <span className="w-3 shrink-0"/>
-                    <span className="w-4 shrink-0"/>
-                    <span>Empty</span>
-                </div>
-            )}
-            {isDir &&
-                expanded &&
-                node?.children?.map((entry) => (
+            {expanded &&
+                !note &&
+                children?.map((entry) => (
                     <Row
                         key={entry.name}
                         ctx={ctx}
                         root={root}
                         path={joinPath(path, entry.name)}
-                        name={entry.name}
                         isDir={entry.isDir}
                         depth={depth + 1}
                     />
@@ -429,397 +323,161 @@ function Row({ctx, root, path, name, isDir, depth, isRoot}: RowProps) {
     );
 }
 
-interface FileTreeProps {
-    tree: FileTreeState;
-    /** True only once the mirror has synced, not merely when the link is up. */
-    vehicleConnected: boolean;
-    vehicleSyncing: boolean;
-    vehicleSyncError: string | null;
-    onRetryVehicleSync: () => void;
-    selected: OpenFile | null;
-    dirtyPaths: Set<string>;
-    onOpenFile: (root: Root, path: string) => void;
-    /** Lets the editor forget any model open under that path. */
-    onPathRemoved: (root: Root, path: string, isDir: boolean) => void;
-}
-
-interface MoveHistoryEntry {
-    root: Root;
-    from: string;
-    to: string;
-    isDir: boolean;
-}
+const VEHICLE_NOTES = {disconnected: "Not connected", scanning: "Scanning", failed: "Not scanned"};
 
 /**
  * Two lazy trees, `/local` and `/vehicle`. Dragging within a root moves; across roots copies.
- * OS drops go through `handleOsDrop`. Colliding files can be overwritten after confirmation;
- * folders never.
+ * Dropping on a file means next to it.
  */
-export default function FileTree({
-    tree,
-    vehicleConnected,
-    vehicleSyncing,
-    vehicleSyncError,
-    onRetryVehicleSync,
-    selected,
-    dirtyPaths,
-    onOpenFile,
-    onPathRemoved,
-}: FileTreeProps) {
-    const [dragging, setDragging] = useState<DragItem | null>(null);
-    const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+export default function FileTree({selected, width}: {selected: OpenFile | null; width: number}) {
+    useFileTree();
+    const {marks} = useTransfers();
+    const drafts = useDraftPaths();
+    const scan = useVehicleScan();
+    const [dropKey, setDropKey] = useState<string | null>(null);
     const [menu, setMenu] = useState<(ContextMenuPosition & {items: MenuItem[]}) | null>(null);
-    const [creating, setCreating] = useState<{root: Root; dir: string; kind: CreateKind} | null>(null);
-    const [renaming, setRenaming] = useState<{root: Root; path: string; isDir: boolean} | null>(null);
-    const [confirmingDelete, setConfirmingDelete] = useState<{root: Root; path: string; isDir: boolean} | null>(null);
-    const [confirmingOverwrite, setConfirmingOverwrite] = useState<{root: Root; path: string} | null>(null);
-    const [actionError, setActionError] = useState<string | null>(null);
-    const lastNativeDragRef = useRef<DragItem | null>(null);
-    const overwriteResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
-    const undoStack = useRef<MoveHistoryEntry[]>([]);
-    const redoStack = useRef<MoveHistoryEntry[]>([]);
-    const dragLeaveTimer = useRef<number | null>(null);
+    const [creating, setCreating] = useState<RowCtx["creating"]>(null);
+    const [renaming, setRenaming] = useState<OpenFile | null>(null);
+    const [deleting, setDeleting] = useState<TreeItem | null>(null);
+    const leaveTimer = useRef<number | undefined>(undefined);
+    /** One of our own rows, being dragged. The browser only sees files from the OS. */
+    const ownDrag = useRef<TreeItem | null>(null);
 
-    const openMenu = (position: ContextMenuPosition, items: MenuItem[]) => setMenu({...position, items});
-
-    const setDragOverKeyImmediate = (key: string | null) => {
-        if (dragLeaveTimer.current !== null) {
-            window.clearTimeout(dragLeaveTimer.current);
-            dragLeaveTimer.current = null;
-        }
-        setDragOverKey(key);
-    };
-
-    const scheduleDragOverKeyClear = (key: string) => {
-        if (dragLeaveTimer.current !== null) window.clearTimeout(dragLeaveTimer.current);
-        dragLeaveTimer.current = window.setTimeout(() => {
-            dragLeaveTimer.current = null;
-            setDragOverKey((current) => (current === key ? null : current));
-        }, 60);
-    };
-
-    const askOverwrite = (root: Root, path: string): Promise<boolean> =>
-        new Promise((resolve) => {
-            overwriteResolverRef.current = resolve;
-            setConfirmingOverwrite({root, path});
-        });
-
-    const resolveOverwrite = (confirmed: boolean) => {
-        setConfirmingOverwrite(null);
-        overwriteResolverRef.current?.(confirmed);
-        overwriteResolverRef.current = null;
-    };
-
-    const submitCreate = async (name: string) => {
-        if (!creating) return;
-        const {root, dir, kind} = creating;
-        setCreating(null);
-        const finalName = kind === "lua" && !name.toLowerCase().endsWith(".lua") ? `${name}.lua` : name;
-        try {
-            const path = joinPath(dir, finalName);
-            if (root === "local") {
-                if (kind === "folder") await createLocalDir(path);
-                else await createLocalFile(path);
-            } else if (kind === "folder") {
-                await createVehicleDir(path);
-            } else {
-                await createVehicleFile(path);
-            }
-            if (kind !== "folder") onOpenFile(root, path);
-            tree.refresh(root, dir);
-        } catch (err) {
-            setActionError(message(err));
-        }
-    };
-
-    /** Typed renames and drag moves both go through here, so both get undo/redo. */
-    const performRename = async (root: Root, from: string, to: string, isDir: boolean, overwrite: boolean, recordHistory: boolean) => {
-        const rename = root === "local" ? renameLocal : renameVehicle;
-        await rename(from, to, overwrite);
-        onPathRemoved(root, from, isDir);
-        tree.refresh(root, parentPath(from));
-        tree.refresh(root, parentPath(to));
-        if (recordHistory) {
-            undoStack.current.push({root, from, to, isDir});
-            redoStack.current = [];
-        }
-    };
-
-    const submitRename = async (name: string) => {
-        if (!renaming) return;
-        const {root, path, isDir} = renaming;
-        setRenaming(null);
-        const dir = parentPath(path);
-        const newPath = joinPath(dir, name);
-        if (newPath === path) return;
-        const collision = collisionKind(tree, root, dir, name);
-        try {
-            if (collision === "none") {
-                await performRename(root, path, newPath, isDir, false, true);
-            } else if (collision === "file") {
-                if (!(await askOverwrite(root, newPath))) return;
-                await performRename(root, path, newPath, isDir, true, true);
-            } else {
-                setActionError(`"${name}" already exists there`);
-            }
-        } catch (err) {
-            setActionError(message(err));
-        }
-    };
-
-    const handleDelete = async (root: Root, path: string, isDir: boolean) => {
-        try {
-            if (root === "local") await deleteLocal(path);
-            else await deleteVehicle(path, isDir);
-            onPathRemoved(root, path, isDir);
-            tree.refresh(root, parentPath(path));
-        } catch (err) {
-            setActionError(message(err));
-        }
-    };
-
-    const startDeleteConfirm = (root: Root, path: string, isDir: boolean) => setConfirmingDelete({root, path, isDir});
-    const cancelDeleteConfirm = () => setConfirmingDelete(null);
-    const confirmDelete = async () => {
-        if (!confirmingDelete) return;
-        const {root, path, isDir} = confirmingDelete;
-        setConfirmingDelete(null);
-        await handleDelete(root, path, isDir);
-    };
-
-    const handleDuplicate = async (root: Root, path: string) => {
-        const dir = parentPath(path);
-        const name = path.slice(path.lastIndexOf("/") + 1);
-        const newPath = joinPath(dir, nextDuplicateName(tree, root, dir, name));
-        try {
-            const content = root === "local" ? await readLocalFile(path) : await readVehicleFile(path);
-            if (root === "local") {
-                await createLocalFile(newPath);
-                await writeLocalFile(newPath, content);
-            } else {
-                await createVehicleFile(newPath);
-                await writeVehicleFile(newPath, content);
-            }
-            tree.refresh(root, dir);
-            setRenaming({root, path: newPath, isDir: false});
-        } catch (err) {
-            setActionError(message(err));
-        }
-    };
-
-    /** A rename within a root; across roots a copy that leaves the source in place. */
-    const performMove = async (item: DragItem, destRoot: Root, destDir: string) => {
-        if (!canAcceptDrop(item, destRoot, destDir)) return;
-        const newPath = joinPath(destDir, item.name);
-        const collision = collisionKind(tree, destRoot, destDir, item.name);
-        if (collision === "dir") {
-            setActionError(`"${item.name}" already exists there`);
-            return;
-        }
-        let overwrite = false;
-        if (collision === "file") {
-            if (!(await askOverwrite(destRoot, newPath))) return;
-            overwrite = true;
-        }
-
-        try {
-            if (item.root === destRoot) {
-                await performRename(destRoot, item.path, newPath, item.isDir, overwrite, true);
-            } else if (item.root === "local") {
-                await uploadToVehicle(item.path, newPath);
-                tree.refresh("vehicle", destDir);
-            } else {
-                await downloadFromVehicle(item.path, newPath, overwrite);
-                tree.refresh("local", destDir);
-            }
-        } catch (err) {
-            setActionError(message(err));
-        }
-    };
-
-    const handleDrop = async (destRoot: Root, destDir: string) => {
-        if (!dragging) return;
-        const item = dragging;
-        setDragging(null);
-        await performMove(item, destRoot, destDir);
-    };
+    useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
 
     /**
-     * The browser gives only names and contents, so files are re-created. If the names match
-     * `lastNativeDrag`, it's our own row coming back: finish it as a move, or a folder would
-     * become an empty file.
+     * A native OS drag, so files can land in Explorer. It replaces the browser's, so a drop back
+     * on the tree arrives as files and is recognized through `ownDrag`.
      */
-    const handleOsDrop = async (destRoot: Root, destDir: string, files: FileList) => {
-        const movedFrom = lastNativeDragRef.current;
-        lastNativeDragRef.current = null;
-        const fileList = Array.from(files);
-
-        if (movedFrom && fileList.some((file) => file.name === movedFrom.name)) {
-            await performMove(movedFrom, destRoot, destDir);
-            return;
-        }
-
-        for (const file of fileList) {
-            const path = joinPath(destDir, file.name);
-            const collision = collisionKind(tree, destRoot, destDir, file.name);
-            if (collision === "dir") {
-                setActionError(`"${file.name}" already exists there`);
-                continue;
-            }
-            if (collision === "file" && !(await askOverwrite(destRoot, path))) {
-                continue;
-            }
-            try {
-                const content = await file.text();
-                if (collision === "none") {
-                    if (destRoot === "local") await createLocalFile(path);
-                    else await createVehicleFile(path);
-                }
-                if (destRoot === "local") await writeLocalFile(path, content);
-                else await writeVehicleFile(path, content);
-            } catch (err) {
-                setActionError(message(err));
-            }
-        }
-        tree.refresh(destRoot, destDir);
-    };
-
-    const undo = async () => {
-        const entry = undoStack.current.pop();
-        if (!entry) return;
-        if (hasCollision(tree, entry.root, parentPath(entry.from), entry.from.slice(entry.from.lastIndexOf("/") + 1))) {
-            setActionError("Can't undo — something's already there");
-            return;
-        }
+    const dragOut = async (item: TreeItem) => {
+        // Late enough for a drop here to be handled first.
+        const ended = () => window.setTimeout(() => ownDrag.current === item && (ownDrag.current = null), 500);
+        ownDrag.current = item;
         try {
-            await performRename(entry.root, entry.to, entry.from, entry.isDir, false, false);
-            redoStack.current.push(entry);
-        } catch (err) {
-            setActionError(message(err));
+            const [path, icon] = await Promise.all([absolutePath(item), resolveDragIcon()]);
+            await startDrag({item: [path], icon}, ended);
+        } catch {
+            // Best effort.
+            ended();
         }
     };
 
-    const redo = async () => {
-        const entry = redoStack.current.pop();
-        if (!entry) return;
-        if (hasCollision(tree, entry.root, parentPath(entry.to), entry.to.slice(entry.to.lastIndexOf("/") + 1))) {
-            setActionError("Can't redo — something's already there");
-            return;
-        }
-        try {
-            await performRename(entry.root, entry.from, entry.to, entry.isDir, false, false);
-            undoStack.current.push(entry);
-        } catch (err) {
-            setActionError(message(err));
-        }
+    const targetOf = (event: DragEvent) => {
+        const {dropKey: key, dropRoot, dropDir: dir} =
+            (event.target as Element).closest<HTMLElement>("[data-drop-key]")?.dataset ?? {};
+        const root = dropRoot as Root | undefined;
+        if (key === undefined || root === undefined || dir === undefined) return null;
+        if (root === "vehicle" && scan.state !== "ready") return null;
+        if (ownDrag.current && !canDropItem(ownDrag.current, root, dir)) return null;
+        return {key, root, dir};
+    };
+
+    const onDragOver = (event: DragEvent) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        // Also over places that take nothing, or a drop would open the file in place of the app.
+        event.preventDefault();
+        window.clearTimeout(leaveTimer.current);
+        const target = targetOf(event);
+        event.dataTransfer.dropEffect = target ? "copy" : "none";
+        setDropKey(target?.key ?? null);
+    };
+
+    const onDrop = (event: DragEvent) => {
+        event.preventDefault();
+        window.clearTimeout(leaveTimer.current);
+        setDropKey(null);
+        const target = targetOf(event);
+        const own = ownDrag.current;
+        ownDrag.current = null;
+        if (!target) return;
+        const files = Array.from(event.dataTransfer.items)
+            .map((item) => ({file: item.getAsFile(), isDir: item.webkitGetAsEntry?.()?.isDirectory ?? false}))
+            .flatMap(({file, isDir}) => (file ? [{file, isDir}] : []));
+        if (own && files.some(({file}) => file.name === baseName(own.path))) void dropItem(own, target.root, target.dir);
+        else void importFiles(target.root, target.dir, files);
     };
 
     const ctx: RowCtx = {
-        tree,
         selected,
-        dirtyPaths,
-        dragging,
-        dragOverKey,
-        setDragging,
-        setDragOverKey: setDragOverKeyImmediate,
-        scheduleDragOverKeyClear,
-        onOpenFile,
-        startCreating: (root, dir, kind) => {
-            if (!tree.nodes.get(nodeKey(root, dir))?.expanded) tree.toggle(root, dir);
-            setCreating({root, dir, kind});
-        },
-        startRenaming: (root, path, isDir) => setRenaming({root, path, isDir}),
-        handleDrop,
-        handleOsDrop: (destRoot, destDir, files) => void handleOsDrop(destRoot, destDir, files),
-        setLastNativeDrag: (item) => {
-            lastNativeDragRef.current = item;
-        },
-        handleDuplicate: (root, path) => void handleDuplicate(root, path),
-        openMenu,
+        marks: {transfers: marks, drafts},
+        dropKey,
         creating,
         renaming,
-        startDeleteConfirm,
-        submitCreate: (name) => void submitCreate(name),
-        cancelCreate: () => setCreating(null),
-        submitRename: (name) => void submitRename(name),
-        cancelRename: () => setRenaming(null),
+        setCreating,
+        setRenaming,
+        setDeleting,
+        openMenu: (position, items) => setMenu({...position, items}),
+        dragOut: (item) => void dragOut(item),
     };
-
-    const vehicleNode: TreeNode | undefined = tree.nodes.get(nodeKey("vehicle", ""));
 
     return (
         <>
             <div
                 data-scripting-tree
-                className="flex h-full w-48 shrink-0 flex-col overflow-auto border-r border-border-subtle bg-layer-01"
+                style={{width}}
+                className="flex h-full shrink-0 flex-col overflow-x-hidden overflow-y-auto bg-layer-01"
                 onContextMenu={(event) => event.preventDefault()}
+                onDragEnter={onDragOver}
+                onDragOver={onDragOver}
+                onDragLeave={(event) => {
+                    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                    // Delayed, because native drags can deliver a stray `dragleave`, which would
+                    // flicker.
+                    window.clearTimeout(leaveTimer.current);
+                    leaveTimer.current = window.setTimeout(() => setDropKey(null), 100);
+                }}
+                onDrop={onDrop}
                 onKeyDown={(event) => {
-                    const mod = event.ctrlKey || event.metaKey;
-                    if (!mod) return;
-                    if (event.key.toLowerCase() === "z") {
-                        event.preventDefault();
-                        if (event.shiftKey) void redo();
-                        else void undo();
-                    } else if (event.key.toLowerCase() === "y") {
-                        event.preventDefault();
-                        void redo();
-                    }
+                    if (!event.ctrlKey && !event.metaKey) return;
+                    const key = event.key.toLowerCase();
+                    if (key !== "z" && key !== "y") return;
+                    event.preventDefault();
+                    void (key === "y" || event.shiftKey ? redoMove() : undoMove());
                 }}
             >
-                <Row ctx={ctx} root="local" path="" name="local" isDir depth={0} isRoot/>
-                {vehicleConnected ? (
-                    <Row ctx={ctx} root="vehicle" path="" name="vehicle" isDir depth={0} isRoot/>
-                ) : (
-                    <div>
-                        <div style={{paddingLeft: "8px"}} className="mt-2 flex w-full items-center gap-1.5 border-t border-border-subtle py-1 pr-3 text-label text-text-secondary">
-                            <span className="w-3 shrink-0 text-text-helper">▾</span>
-                            <FolderOpen size={16} className="shrink-0 text-text-helper"/>
-                            <span className="min-w-0 flex-1 truncate">vehicle</span>
-                        </div>
-                        <div style={{paddingLeft: "22px"}} className="flex items-center gap-1.5 py-1 pr-3 text-label">
-                            <span className="w-3 shrink-0"/>
-                            <span className="w-4 shrink-0"/>
-                            {vehicleSyncing ? (
-                                <span className="text-text-helper">Loading…</span>
-                            ) : vehicleSyncError ? (
-                                <span className="text-state-danger">
-                                    {vehicleSyncError}{" "}
-                                    <button type="button" onClick={onRetryVehicleSync} className="text-state-info underline">
-                                        Retry
-                                    </button>
-                                </span>
-                            ) : (
-                                <span className="text-text-helper">Not connected</span>
-                            )}
-                        </div>
-                    </div>
-                )}
-                {vehicleConnected && vehicleNode?.error && (
-                    <div className="px-2 py-1 text-label text-state-danger">{vehicleNode.error}</div>
-                )}
-                {actionError && (
-                    <div className="border-t border-border-subtle px-2 py-1 text-label text-state-danger">{actionError}</div>
-                )}
+                <Row ctx={ctx} root="local" path="" isDir depth={0}/>
+                {/* The space below the files counts as the vehicle's top folder. */}
+                <div {...dropTarget(nodeKey("vehicle", ""), "vehicle", "")} className="mt-2 flex-auto shrink-0 border-t border-border-subtle">
+                    <Row
+                        ctx={ctx}
+                        root="vehicle"
+                        path=""
+                        isDir
+                        depth={0}
+                        note={
+                            scan.state === "ready" ? undefined : (
+                                <Note
+                                    depth={1}
+                                    text={VEHICLE_NOTES[scan.state]}
+                                    onRetry={scan.state === "failed" ? () => void scanVehicle() : undefined}
+                                />
+                            )
+                        }
+                    />
+                </div>
                 {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)}/>}
             </div>
 
-            {confirmingDelete && (
-                <Modal title="Delete?" onClose={cancelDeleteConfirm}>
+            {deleting && (
+                <Modal title="Delete?" onClose={() => setDeleting(null)}>
                     <p className="mb-4 text-label text-text-secondary">
-                        Delete <span className="font-mono text-text-primary">{confirmingDelete.path}</span>
-                        {confirmingDelete.isDir ? " and everything inside it" : ""}? This can't be undone.
+                        Delete <span className="font-mono text-text-primary">{deleting.path}</span>
+                        {deleting.isDir ? " and everything inside it" : ""}? This can't be undone.
                     </p>
                     <div className="flex justify-end gap-2">
                         <button
                             type="button"
-                            onClick={cancelDeleteConfirm}
+                            onClick={() => setDeleting(null)}
                             className="h-control-sm bg-layer-02 px-4 text-label text-text-primary hover:bg-layer-hover-02"
                         >
                             Cancel
                         </button>
                         <button
                             type="button"
-                            onClick={() => void confirmDelete()}
+                            onClick={() => {
+                                setDeleting(null);
+                                void deleteItem(deleting);
+                            }}
                             className="h-control-sm bg-red-60 px-4 text-label text-text-on-color hover:opacity-90"
                         >
                             Delete
@@ -828,30 +486,6 @@ export default function FileTree({
                 </Modal>
             )}
 
-            {confirmingOverwrite && (
-                <Modal title="Replace existing file?" onClose={() => resolveOverwrite(false)}>
-                    <p className="mb-4 text-label text-text-secondary">
-                        <span className="font-mono text-text-primary">{confirmingOverwrite.path}</span> already exists. Overwriting it can't
-                        be undone.
-                    </p>
-                    <div className="flex justify-end gap-2">
-                        <button
-                            type="button"
-                            onClick={() => resolveOverwrite(false)}
-                            className="h-control-sm bg-layer-02 px-4 text-label text-text-primary hover:bg-layer-hover-02"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => resolveOverwrite(true)}
-                            className="h-control-sm bg-red-60 px-4 text-label text-text-on-color hover:opacity-90"
-                        >
-                            Overwrite
-                        </button>
-                    </div>
-                </Modal>
-            )}
         </>
     );
 }

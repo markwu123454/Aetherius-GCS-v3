@@ -2,7 +2,7 @@
   <img src=".github/assets/banner.png" alt="Aetherius GCS — a modern ground control station for ArduPilot" width="100%">
 </p>
 
-A **Windows** ground control station for **ArduPlane** and **ArduCopter**, built with [Tauri](https://tauri.app) (Rust) and React.
+A **Windows** ground control station, with an experimental **Linux** build, for **ArduPlane** and **ArduCopter**, built with [Tauri](https://tauri.app) (Rust) and React.
 
 ![Flight view: map, live telemetry, attitude indicator and RC input](docs/screenshots/home.png)
 
@@ -101,6 +101,7 @@ Checks GitHub Releases on launch via `tauri-plugin-updater` and prompts once per
 - **Node.js** 20+ and **npm**
 - **Rust** toolchain (stable) — install via [rustup](https://rustup.rs)
 - **Tauri prerequisites** — see the [Tauri v2 Windows setup guide](https://v2.tauri.app/start/prerequisites/); requires Visual Studio C++ build tools and WebView2 (pre-installed on Windows 11)
+- **On Linux** — the packages `.github/workflows/release.yml` installs. Using a serial port usually needs your user in the `dialout` group: `sudo usermod -aG dialout $USER`, then log in again
 
 ---
 
